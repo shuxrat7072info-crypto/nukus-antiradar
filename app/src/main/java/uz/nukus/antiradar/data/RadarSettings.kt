@@ -1,0 +1,40 @@
+package uz.nukus.antiradar.data
+
+import android.content.Context
+
+enum class SoundMode {
+    VOICE_AND_BEEP,
+    BEEP_ONLY,
+    MUTE
+}
+
+class RadarSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("nukus_antiradar_prefs", Context.MODE_PRIVATE)
+
+    var alertDistanceMeters: Int
+        get() = prefs.getInt(KEY_ALERT_DISTANCE, 550)
+        set(value) = prefs.edit().putInt(KEY_ALERT_DISTANCE, value).apply()
+
+    var speedToleranceKmh: Int
+        get() = prefs.getInt(KEY_SPEED_TOLERANCE, 5)
+        set(value) = prefs.edit().putInt(KEY_SPEED_TOLERANCE, value).apply()
+
+    var soundMode: SoundMode
+        get() {
+            val name = prefs.getString(KEY_SOUND_MODE, SoundMode.VOICE_AND_BEEP.name)
+            return runCatching { SoundMode.valueOf(name ?: SoundMode.VOICE_AND_BEEP.name) }
+                .getOrDefault(SoundMode.VOICE_AND_BEEP)
+        }
+        set(value) = prefs.edit().putString(KEY_SOUND_MODE, value.name).apply()
+
+    var overlayEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OVERLAY_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_OVERLAY_ENABLED, value).apply()
+
+    companion object {
+        private const val KEY_ALERT_DISTANCE = "alert_distance_m"
+        private const val KEY_SPEED_TOLERANCE = "speed_tolerance_kmh"
+        private const val KEY_SOUND_MODE = "sound_mode"
+        private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
+    }
+}

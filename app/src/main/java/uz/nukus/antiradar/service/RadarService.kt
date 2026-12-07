@@ -1,0 +1,259 @@
+package uz.nukus.antiradar.service
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.IBinder
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import uz.nukus.antiradar.MainActivity
+import uz.nukus.antiradar.R
+import uz.nukus.antiradar.audio.AlertAudioManager
+import uz.nukus.antiradar.data.CameraRepository
+import uz.nukus.antiradar.data.RadarSettings
+import uz.nukus.antiradar.engine.RadarDetector
+import uz.nukus.antiradar.engine.RadarStateHolder
+import uz.nukus.antiradar.model.CameraType
+import uz.nukus.antiradar.overlay.OverlayController
+import kotlin.math.roundToInt
+
+class RadarService : Service(), LocationListener {
+
+    private lateinit var locationManager: LocationManager
+    private lateinit var repository: CameraRepository
+    private lateinit var settings: RadarSettings
+    private lateinit var audioManager: AlertAudioManager
+    private lateinit var overlayController: OverlayController
+    private val detector = RadarDetector()
+
+    private var lastLocation: Location? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        repository = CameraRepository.getInstance(this)
+        settings = RadarSettings(this)
+        audioManager = AlertAudioManager(this)
+        overlayController = OverlayController(this) { quickAddCurrentLocation() }
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopRadar()
+                return START_NOT_STICKY
+            }
+            ACTION_SHOW_OVERLAY -> {
+                if (overlayController.canDraw()) {
+                    overlayController.show()
+                    settings.overlayEnabled = true
+                    RadarStateHolder.update { it.copy(isOverlayActive = overlayController.isShowing()) }
+                    overlayController.update(RadarStateHolder.state.value)
+                }
+            }
+            ACTION_HIDE_OVERLAY -> {
+                overlayController.hide()
+                settings.overlayEnabled = false
+                RadarStateHolder.update { it.copy(isOverlayActive = false) }
+            }
+            else -> {
+                startForeground(NOTIFICATION_ID, buildNotification("Nukus Antiradar faol"))
+                startLocationUpdates()
+                if (settings.overlayEnabled && overlayController.canDraw()) {
+                    overlayController.show()
+                }
+                RadarStateHolder.update {
+                    it.copy(
+                        isRunning = true,
+                        cameraCount = repository.cameras.value.size,
+                        isOverlayActive = overlayController.isShowing()
+                    )
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startLocationUpdates() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine) {
+            stopRadar()
+            return
+        }
+
+        runCatching { locationManager.removeUpdates(this) }
+
+        if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                1000L,
+                2f,
+                this
+            )
+            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
+        }
+        if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            locationManager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER,
+                4000L,
+                15f,
+                this
+            )
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        if (location.provider == LocationManager.NETWORK_PROVIDER &&
+            lastLocation?.provider == LocationManager.GPS_PROVIDER &&
+            (location.time - (lastLocation?.time ?: 0L)) < 8000L
+        ) {
+            return
+        }
+
+        lastLocation = location
+        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt() else 0
+        val bearing = if (location.hasBearing()) location.bearing else -1f
+
+        val cameras = repository.cameras.value
+        val alert = detector.evaluate(
+            lat = location.latitude,
+            lon = location.longitude,
+            speedKmh = speedKmh,
+            carBearing = bearing,
+            hasBearing = location.hasBearing(),
+            cameras = cameras,
+            alertDistanceMeters = settings.alertDistanceMeters,
+            toleranceKmh = settings.speedToleranceKmh
+        )
+
+        if (alert != null && alert.shouldTriggerSound) {
+            audioManager.playAlert(alert, settings.soundMode)
+        }
+
+        RadarStateHolder.update {
+            it.copy(
+                isRunning = true,
+                hasGpsFix = true,
+                speedKmh = speedKmh,
+                bearing = bearing,
+                latitude = location.latitude,
+                longitude = location.longitude,
+                activeAlert = alert,
+                cameraCount = cameras.size,
+                isOverlayActive = overlayController.isShowing()
+            )
+        }
+
+        overlayController.update(RadarStateHolder.state.value)
+
+        val notifText = if (alert != null) {
+            "${alert.camera.type.labelUz} • ${alert.distanceMeters} m (${alert.camera.speedLimit} km/h)"
+        } else {
+            "Tezlik: $speedKmh km/h • Nukus (${cameras.size} ta kamera)"
+        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification(notifText))
+    }
+
+    private fun quickAddCurrentLocation() {
+        val state = RadarStateHolder.state.value
+        val bearing = if (state.bearing >= 0f) state.bearing.toDouble() else -1.0
+        repository.addCamera(
+            lat = state.latitude,
+            lon = state.longitude,
+            speedLimit = 60,
+            bearing = bearing,
+            type = CameraType.SPEED,
+            name = "Mening kameram (60)"
+        )
+        RadarStateHolder.update { it.copy(cameraCount = repository.cameras.value.size) }
+        Toast.makeText(this, "Nuqta Nukus bazasiga qo'shildi (60 km/h)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun stopRadar() {
+        runCatching { locationManager.removeUpdates(this) }
+        overlayController.hide()
+        detector.resetCooldowns()
+        RadarStateHolder.update {
+            it.copy(
+                isRunning = false,
+                activeAlert = null,
+                isOverlayActive = false
+            )
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun buildNotification(contentText: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java)
+        val openPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = Intent(this, RadarService::class.java).apply { action = ACTION_STOP }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(contentText)
+            .setContentIntent(openPending)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "To'xtatish", stopPending)
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.notification_channel_desc)
+        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(channel)
+    }
+
+    override fun onDestroy() {
+        runCatching { locationManager.removeUpdates(this) }
+        overlayController.hide()
+        audioManager.release()
+        RadarStateHolder.update { it.copy(isRunning = false, activeAlert = null, isOverlayActive = false) }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val CHANNEL_ID = "nukus_antiradar_gps"
+        const val NOTIFICATION_ID = 101
+        const val ACTION_START = "uz.nukus.antiradar.START"
+        const val ACTION_STOP = "uz.nukus.antiradar.STOP"
+        const val ACTION_SHOW_OVERLAY = "uz.nukus.antiradar.SHOW_OVERLAY"
+        const val ACTION_HIDE_OVERLAY = "uz.nukus.antiradar.HIDE_OVERLAY"
+    }
+}

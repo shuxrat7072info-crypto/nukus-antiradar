@@ -1,0 +1,912 @@
+[
+  {
+    "id": "gh_277",
+    "lat": 42.486122,
+    "lon": 59.575656,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_299",
+    "lat": 42.447679,
+    "lon": 59.628154,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_301",
+    "lat": 42.393395,
+    "lon": 59.626624,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_314",
+    "lat": 42.524726,
+    "lon": 59.619545,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_328",
+    "lat": 42.404253,
+    "lon": 59.631414,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_350",
+    "lat": 42.454304,
+    "lon": 59.622793,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_351",
+    "lat": 42.456178,
+    "lon": 59.577535,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_353",
+    "lat": 42.456594,
+    "lon": 59.614345,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_354",
+    "lat": 42.44972,
+    "lon": 59.648199,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_356",
+    "lat": 42.454471,
+    "lon": 59.61873,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_357",
+    "lat": 42.474645,
+    "lon": 59.578893,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_358",
+    "lat": 42.523227,
+    "lon": 59.613004,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_370",
+    "lat": 42.386353,
+    "lon": 59.623016,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_371",
+    "lat": 42.448189,
+    "lon": 59.585639,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_372",
+    "lat": 42.42385,
+    "lon": 59.602044,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_373",
+    "lat": 42.438012,
+    "lon": 59.628342,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_374",
+    "lat": 42.438103,
+    "lon": 59.628459,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_375",
+    "lat": 42.490545,
+    "lon": 59.602332,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_376",
+    "lat": 42.485656,
+    "lon": 59.613304,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_377",
+    "lat": 42.516321,
+    "lon": 59.604352,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_378",
+    "lat": 42.508649,
+    "lon": 59.605703,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_379",
+    "lat": 42.441732,
+    "lon": 59.576837,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_380",
+    "lat": 42.441805,
+    "lon": 59.576923,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_381",
+    "lat": 42.461662,
+    "lon": 59.593169,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_382",
+    "lat": 42.452076,
+    "lon": 59.585559,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_383",
+    "lat": 42.463664,
+    "lon": 59.628077,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_384",
+    "lat": 42.470603,
+    "lon": 59.574336,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_385",
+    "lat": 42.48133,
+    "lon": 59.57525,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_386",
+    "lat": 42.497586,
+    "lon": 59.576608,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_389",
+    "lat": 42.517451,
+    "lon": 59.604163,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_390",
+    "lat": 42.47642,
+    "lon": 59.602133,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_394",
+    "lat": 42.503368,
+    "lon": 59.593933,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_420",
+    "lat": 42.424004,
+    "lon": 59.652033,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_421",
+    "lat": 42.424119,
+    "lon": 59.65204,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_457",
+    "lat": 42.46514,
+    "lon": 59.619412,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_465",
+    "lat": 42.454268,
+    "lon": 59.641143,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_467",
+    "lat": 42.445717,
+    "lon": 59.631067,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_468",
+    "lat": 42.441622,
+    "lon": 59.624566,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_469",
+    "lat": 42.441515,
+    "lon": 59.62384,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_470",
+    "lat": 42.456525,
+    "lon": 59.586535,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_496",
+    "lat": 42.454367,
+    "lon": 59.641834,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_497",
+    "lat": 42.454875,
+    "lon": 59.641125,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_498",
+    "lat": 42.456888,
+    "lon": 59.585897,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_499",
+    "lat": 42.456011,
+    "lon": 59.585832,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_500",
+    "lat": 42.47449,
+    "lon": 59.617197,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_501",
+    "lat": 42.474099,
+    "lon": 59.616851,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_502",
+    "lat": 42.473813,
+    "lon": 59.617395,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_503",
+    "lat": 42.456218,
+    "lon": 59.585064,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_504",
+    "lat": 42.464812,
+    "lon": 59.616425,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_505",
+    "lat": 42.464316,
+    "lon": 59.616037,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_506",
+    "lat": 42.464552,
+    "lon": 59.615451,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_507",
+    "lat": 42.474213,
+    "lon": 59.617761,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_508",
+    "lat": 42.441091,
+    "lon": 59.624595,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_509",
+    "lat": 42.454903,
+    "lon": 59.641768,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_510",
+    "lat": 42.465692,
+    "lon": 59.619643,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_511",
+    "lat": 42.465325,
+    "lon": 59.620238,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_512",
+    "lat": 42.46485,
+    "lon": 59.619885,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_513",
+    "lat": 42.458226,
+    "lon": 59.60591,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_514",
+    "lat": 42.458648,
+    "lon": 59.606292,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_515",
+    "lat": 42.457785,
+    "lon": 59.622279,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_516",
+    "lat": 42.457917,
+    "lon": 59.621882,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_517",
+    "lat": 42.457693,
+    "lon": 59.62163,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_518",
+    "lat": 42.45745,
+    "lon": 59.622008,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_523",
+    "lat": 42.465076,
+    "lon": 59.615847,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_524",
+    "lat": 42.458512,
+    "lon": 59.60535,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_525",
+    "lat": 42.458933,
+    "lon": 59.605543,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_526",
+    "lat": 42.441121,
+    "lon": 59.623781,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_527",
+    "lat": 42.445602,
+    "lon": 59.630398,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_528",
+    "lat": 42.445614,
+    "lon": 59.630414,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_529",
+    "lat": 42.446223,
+    "lon": 59.631002,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_530",
+    "lat": 42.446088,
+    "lon": 59.630291,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_540",
+    "lat": 42.449827,
+    "lon": 59.614841,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_541",
+    "lat": 42.450607,
+    "lon": 59.613809,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_542",
+    "lat": 42.449937,
+    "lon": 59.613838,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_543",
+    "lat": 42.463415,
+    "lon": 59.604597,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_544",
+    "lat": 42.462681,
+    "lon": 59.60498,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_545",
+    "lat": 42.463147,
+    "lon": 59.605266,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_546",
+    "lat": 42.451322,
+    "lon": 59.636785,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_547",
+    "lat": 42.451398,
+    "lon": 59.637366,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_548",
+    "lat": 42.450724,
+    "lon": 59.636634,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_549",
+    "lat": 42.45082,
+    "lon": 59.637511,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_550",
+    "lat": 42.478851,
+    "lon": 59.615977,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_551",
+    "lat": 42.47849,
+    "lon": 59.61565,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_552",
+    "lat": 42.478291,
+    "lon": 59.616135,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_553",
+    "lat": 42.473569,
+    "lon": 59.613196,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_554",
+    "lat": 42.473672,
+    "lon": 59.613902,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_555",
+    "lat": 42.473794,
+    "lon": 59.613508,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_556",
+    "lat": 42.473428,
+    "lon": 59.613614,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_557",
+    "lat": 42.449875,
+    "lon": 59.566429,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_558",
+    "lat": 42.449498,
+    "lon": 59.566362,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  },
+  {
+    "id": "gh_559",
+    "lat": 42.449503,
+    "lon": 59.565776,
+    "speedLimit": 60,
+    "bearing": -1.0,
+    "type": "SPEED",
+    "name": "Tezlik radari",
+    "source": "osm"
+  }
+]
