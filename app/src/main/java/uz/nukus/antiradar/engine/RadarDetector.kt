@@ -1,6 +1,7 @@
 package uz.nukus.antiradar.engine
 
 import uz.nukus.antiradar.model.RadarCamera
+import kotlin.math.abs
 
 class RadarDetector {
 
@@ -13,6 +14,8 @@ class RadarDetector {
 
     private val tracks = HashMap<String, CameraTrack>()
     private var lastOverspeedBeepMs = 0L
+    var totalAlertedCameras: Int = 0
+        private set
 
     fun evaluate(
         lat: Double,
@@ -21,18 +24,31 @@ class RadarDetector {
         carBearing: Float,
         hasBearing: Boolean,
         cameras: List<RadarCamera>,
-        alertDistanceMeters: Int,
+        baseAlertDistanceMeters: Int,
+        highwayModeAuto: Boolean,
         toleranceKmh: Int,
         nowMs: Long = System.currentTimeMillis()
     ): RadarAlert? {
+        val effectiveRange = if (highwayModeAuto && speedKmh >= HIGHWAY_SPEED_KMH) {
+            HIGHWAY_ALERT_DISTANCE_M
+        } else {
+            baseAlertDistanceMeters
+        }
+        val degreeMargin = (effectiveRange / 111000.0) + 0.005
+
         var bestCamera: RadarCamera? = null
         var bestDistance = Double.MAX_VALUE
 
         for (camera in cameras) {
+            // Fast bounding-box pre-filter for 2,000+ nationwide cameras
+            if (abs(lat - camera.lat) > degreeMargin || abs(lon - camera.lon) > degreeMargin * 1.4) {
+                continue
+            }
+
             val dist = GeoUtils.distanceMeters(lat, lon, camera.lat, camera.lon)
-            if (dist > alertDistanceMeters) {
+            if (dist > effectiveRange) {
                 val track = tracks[camera.id]
-                if (track != null && dist > alertDistanceMeters + 120.0) {
+                if (track != null && dist > effectiveRange + 140.0) {
                     tracks.remove(camera.id)
                 }
                 continue
@@ -70,6 +86,7 @@ class RadarDetector {
             track.stage = if (isNear) TrackedStage.NEAR else TrackedStage.FAR
             track.lastAlertMs = nowMs
             shouldSound = true
+            totalAlertedCameras++
         } else if (track.stage == TrackedStage.FAR && isNear) {
             track.stage = TrackedStage.NEAR
             track.lastAlertMs = nowMs
@@ -87,7 +104,7 @@ class RadarDetector {
             else -> AlertStage.FAR
         }
 
-        val progress = ((1.0 - (bestDistance / alertDistanceMeters.coerceAtLeast(1))) * 100.0)
+        val progress = ((1.0 - (bestDistance / effectiveRange.coerceAtLeast(1))) * 100.0)
             .toInt()
             .coerceIn(0, 100)
 
@@ -97,16 +114,20 @@ class RadarDetector {
             progressPercent = progress,
             stage = stage,
             isOverspeed = isOverspeed,
-            shouldTriggerSound = shouldSound
+            shouldTriggerSound = shouldSound,
+            effectiveRangeMeters = effectiveRange
         )
     }
 
     fun resetCooldowns() {
         tracks.clear()
         lastOverspeedBeepMs = 0L
+        totalAlertedCameras = 0
     }
 
     companion object {
+        private const val HIGHWAY_SPEED_KMH = 70
+        private const val HIGHWAY_ALERT_DISTANCE_M = 950
         private const val NEAR_THRESHOLD_METERS = 220
         private const val CAMERA_COOLDOWN_MS = 45_000L
         private const val OVERSPEED_REPEAT_MS = 5_000L

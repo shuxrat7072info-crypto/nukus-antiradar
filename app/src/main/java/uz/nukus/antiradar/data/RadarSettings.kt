@@ -43,6 +43,18 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true)
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
 
+    var highwayModeAuto: Boolean
+        get() = prefs.getBoolean(KEY_HIGHWAY_MODE_AUTO, true)
+        set(value) = prefs.edit().putBoolean(KEY_HIGHWAY_MODE_AUTO, value).apply()
+
+    var hudMirrorMode: Boolean
+        get() = prefs.getBoolean(KEY_HUD_MIRROR_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_HUD_MIRROR_MODE, value).apply()
+
+    var audioFocusEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUDIO_FOCUS, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUDIO_FOCUS, value).apply()
+
     companion object {
         private const val KEY_ALERT_DISTANCE = "alert_distance_m"
         private const val KEY_SPEED_TOLERANCE = "speed_tolerance_kmh"
@@ -51,5 +63,8 @@ class RadarSettings(context: Context) {
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_AUTO_ROTATE_MAP = "auto_rotate_map"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_HIGHWAY_MODE_AUTO = "highway_mode_auto"
+        private const val KEY_HUD_MIRROR_MODE = "hud_mirror_mode"
+        private const val KEY_AUDIO_FOCUS = "audio_focus_enabled"
     }
 }

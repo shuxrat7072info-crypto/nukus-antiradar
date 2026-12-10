@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Nukus Antiradar</string>
+    <string name="app_name">UZ Antiradar</string>
     <string name="tab_radar">Radar</string>
     <string name="tab_map">Xarita</string>
     <string name="tab_cameras">Kameralar</string>
@@ -8,6 +8,6 @@
     <string name="btn_add_camera_here">Shu yerga kamera qo\'shish</string>
     <string name="btn_overlay_on">Suzuvchi oyna: YOQILGAN</string>
     <string name="btn_overlay_off">Suzuvchi oyna: O\'CHIQ</string>
-    <string name="notification_channel_name">Nukus Antiradar GPS</string>
-    <string name="notification_channel_desc">Yo\'ldagi radar va kameralarni fonda kuzatish xizmati</string>
+    <string name="notification_channel_name">UZ Antiradar GPS</string>
+    <string name="notification_channel_desc">O\'zbekiston yo\'llaridagi radar va kameralarni fonda kuzatish xizmati</string>
 </resources>

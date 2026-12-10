@@ -17,7 +17,8 @@ data class RadarAlert(
     val progressPercent: Int,
     val stage: AlertStage,
     val isOverspeed: Boolean,
-    val shouldTriggerSound: Boolean
+    val shouldTriggerSound: Boolean,
+    val effectiveRangeMeters: Int
 )
 
 data class RadarUiState(
@@ -30,7 +31,12 @@ data class RadarUiState(
     val longitude: Double = 59.6166,
     val activeAlert: RadarAlert? = null,
     val cameraCount: Int = 0,
-    val isOverlayActive: Boolean = false
+    val isOverlayActive: Boolean = false,
+    val isHighwayRangeActive: Boolean = false,
+    val tripDistanceMeters: Double = 0.0,
+    val maxSpeedKmh: Int = 0,
+    val avgSpeedKmh: Int = 0,
+    val camerasAlertedCount: Int = 0
 )
 
 object RadarStateHolder {

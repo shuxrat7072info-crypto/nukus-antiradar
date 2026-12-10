@@ -1,13 +1,18 @@
 package uz.nukus.antiradar.audio
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.engine.AlertStage
 import uz.nukus.antiradar.engine.RadarAlert
@@ -15,9 +20,12 @@ import java.util.Locale
 
 class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
     private var ttsReady = false
     private var useRussianFallback = false
+    private var currentFocusRequest: AudioFocusRequest? = null
 
     private val toneGenerator = runCatching {
         ToneGenerator(AudioManager.STREAM_ALARM, 95)
@@ -44,13 +52,33 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
                 ttsReady = true
             }
             tts?.setSpeechRate(1.08f)
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) {
+                    mainHandler.post { abandonAudioFocus() }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    mainHandler.post { abandonAudioFocus() }
+                }
+            })
         }
     }
 
-    fun playAlert(alert: RadarAlert, soundMode: SoundMode) {
+    fun playAlert(alert: RadarAlert, soundMode: SoundMode, useAudioFocus: Boolean) {
         if (soundMode == SoundMode.MUTE) return
 
         vibrateForStage(alert.stage)
+        if (useAudioFocus) {
+            requestDuckFocus()
+        }
 
         val (tone, durationMs) = when (alert.stage) {
             AlertStage.OVERSPEED -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 380
@@ -62,7 +90,36 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         if (soundMode == SoundMode.VOICE_AND_BEEP && ttsReady) {
             val text = buildSpeechText(alert)
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "${alert.camera.id}_${alert.stage.name}")
+            mainHandler.removeCallbacks(releaseFocusRunnable)
+            mainHandler.postDelayed(releaseFocusRunnable, 4500L)
+        } else if (useAudioFocus) {
+            mainHandler.removeCallbacks(releaseFocusRunnable)
+            mainHandler.postDelayed(releaseFocusRunnable, 600L)
         }
+    }
+
+    private val releaseFocusRunnable = Runnable { abandonAudioFocus() }
+
+    private fun requestDuckFocus() {
+        if (currentFocusRequest != null) return
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attrs)
+            .setAcceptsDelayedFocusGain(false)
+            .build()
+        val res = audioManager.requestAudioFocus(req)
+        if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            currentFocusRequest = req
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val req = currentFocusRequest ?: return
+        runCatching { audioManager.abandonAudioFocusRequest(req) }
+        currentFocusRequest = null
     }
 
     private fun buildSpeechText(alert: RadarAlert): String {
@@ -94,6 +151,8 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun release() {
+        mainHandler.removeCallbacks(releaseFocusRunnable)
+        abandonAudioFocus()
         tts?.stop()
         tts?.shutdown()
         tts = null

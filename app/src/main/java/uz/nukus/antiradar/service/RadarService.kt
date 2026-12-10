@@ -21,6 +21,7 @@ import uz.nukus.antiradar.R
 import uz.nukus.antiradar.audio.AlertAudioManager
 import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
+import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.model.CameraType
@@ -37,6 +38,10 @@ class RadarService : Service(), LocationListener {
     private val detector = RadarDetector()
 
     private var lastLocation: Location? = null
+    private var tripDistanceMeters = 0.0
+    private var maxSpeedKmh = 0
+    private var speedSampleSum = 0L
+    private var speedSampleCount = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -54,6 +59,20 @@ class RadarService : Service(), LocationListener {
                 stopRadar()
                 return START_NOT_STICKY
             }
+            ACTION_RESET_TRIP -> {
+                tripDistanceMeters = 0.0
+                maxSpeedKmh = 0
+                speedSampleSum = 0L
+                speedSampleCount = 0
+                RadarStateHolder.update {
+                    it.copy(
+                        tripDistanceMeters = 0.0,
+                        maxSpeedKmh = 0,
+                        avgSpeedKmh = 0,
+                        camerasAlertedCount = detector.totalAlertedCameras
+                    )
+                }
+            }
             ACTION_SHOW_OVERLAY -> {
                 if (overlayController.canDraw()) {
                     overlayController.show()
@@ -68,7 +87,7 @@ class RadarService : Service(), LocationListener {
                 RadarStateHolder.update { it.copy(isOverlayActive = false) }
             }
             else -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Nukus Antiradar faol"))
+                startForeground(NOTIFICATION_ID, buildNotification("UZ Antiradar faol"))
                 startLocationUpdates()
                 if (settings.overlayEnabled && overlayController.canDraw()) {
                     overlayController.show()
@@ -117,16 +136,33 @@ class RadarService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        val prev = lastLocation
         if (location.provider == LocationManager.NETWORK_PROVIDER &&
-            lastLocation?.provider == LocationManager.GPS_PROVIDER &&
-            (location.time - (lastLocation?.time ?: 0L)) < 8000L
+            prev?.provider == LocationManager.GPS_PROVIDER &&
+            (location.time - prev.time) < 8000L
         ) {
             return
         }
 
+        if (prev != null && location.provider == LocationManager.GPS_PROVIDER) {
+            val stepM = GeoUtils.distanceMeters(prev.latitude, prev.longitude, location.latitude, location.longitude)
+            if (stepM in 3.0..250.0) {
+                tripDistanceMeters += stepM
+            }
+        }
         lastLocation = location
+
         val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt() else 0
         val bearing = if (location.hasBearing()) location.bearing else -1f
+
+        if (speedKmh > maxSpeedKmh && speedKmh <= 260) {
+            maxSpeedKmh = speedKmh
+        }
+        if (speedKmh >= 4 && speedKmh <= 260) {
+            speedSampleSum += speedKmh
+            speedSampleCount++
+        }
+        val avgSpeed = if (speedSampleCount > 0) (speedSampleSum / speedSampleCount).toInt() else 0
 
         val cameras = repository.cameras.value
         val alert = detector.evaluate(
@@ -136,13 +172,16 @@ class RadarService : Service(), LocationListener {
             carBearing = bearing,
             hasBearing = location.hasBearing(),
             cameras = cameras,
-            alertDistanceMeters = settings.alertDistanceMeters,
+            baseAlertDistanceMeters = settings.alertDistanceMeters,
+            highwayModeAuto = settings.highwayModeAuto,
             toleranceKmh = settings.speedToleranceKmh
         )
 
         if (alert != null && alert.shouldTriggerSound) {
-            audioManager.playAlert(alert, settings.soundMode)
+            audioManager.playAlert(alert, settings.soundMode, settings.audioFocusEnabled)
         }
+
+        val highwayActive = settings.highwayModeAuto && speedKmh >= 70
 
         RadarStateHolder.update {
             it.copy(
@@ -155,7 +194,12 @@ class RadarService : Service(), LocationListener {
                 longitude = location.longitude,
                 activeAlert = alert,
                 cameraCount = cameras.size,
-                isOverlayActive = overlayController.isShowing()
+                isOverlayActive = overlayController.isShowing(),
+                isHighwayRangeActive = highwayActive,
+                tripDistanceMeters = tripDistanceMeters,
+                maxSpeedKmh = maxSpeedKmh,
+                avgSpeedKmh = avgSpeed,
+                camerasAlertedCount = detector.totalAlertedCameras
             )
         }
 
@@ -164,7 +208,7 @@ class RadarService : Service(), LocationListener {
         val notifText = if (alert != null) {
             "${alert.camera.type.labelUz} • ${alert.distanceMeters} m (${alert.camera.speedLimit} km/h)"
         } else {
-            "Tezlik: $speedKmh km/h • Nukus (${cameras.size} ta kamera)"
+            "Tezlik: $speedKmh km/h • O'zbekiston (${cameras.size} ta)"
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIFICATION_ID, buildNotification(notifText))
@@ -182,7 +226,7 @@ class RadarService : Service(), LocationListener {
             name = "Mening kameram (60)"
         )
         RadarStateHolder.update { it.copy(cameraCount = repository.cameras.value.size) }
-        Toast.makeText(this, "Nuqta Nukus bazasiga qo'shildi (60 km/h)", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Nuqta bazaga qo'shildi (60 km/h)", Toast.LENGTH_SHORT).show()
     }
 
     private fun stopRadar() {
@@ -256,5 +300,6 @@ class RadarService : Service(), LocationListener {
         const val ACTION_STOP = "uz.nukus.antiradar.STOP"
         const val ACTION_SHOW_OVERLAY = "uz.nukus.antiradar.SHOW_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "uz.nukus.antiradar.HIDE_OVERLAY"
+        const val ACTION_RESET_TRIP = "uz.nukus.antiradar.RESET_TRIP"
     }
 }

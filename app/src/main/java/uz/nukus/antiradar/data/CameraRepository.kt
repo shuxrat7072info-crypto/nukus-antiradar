@@ -1,17 +1,22 @@
 package uz.nukus.antiradar.data
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class CameraRepository private constructor(private val context: Context) {
 
-    private val dbFile = File(context.filesDir, "nukus_cameras_local.json")
+    private val dbFile = File(context.filesDir, "uz_cameras_local_v2.json")
+    private val legacyDbFile = File(context.filesDir, "nukus_cameras_local.json")
     private val _cameras = MutableStateFlow<List<RadarCamera>>(emptyList())
     val cameras: StateFlow<List<RadarCamera>> = _cameras.asStateFlow()
 
@@ -25,14 +30,28 @@ class CameraRepository private constructor(private val context: Context) {
             runCatching { parseJsonArray(dbFile.readText(Charsets.UTF_8)) }
                 .getOrElse { loadFromAssets() }
         } else {
-            loadFromAssets().also { saveToDisk(it) }
+            val assetsList = loadFromAssets()
+            val legacyUsers = if (legacyDbFile.exists()) {
+                runCatching {
+                    parseJsonArray(legacyDbFile.readText(Charsets.UTF_8))
+                        .filter { it.source == "user" }
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            (legacyUsers + assetsList).also { saveToDisk(it) }
         }
         _cameras.value = list
     }
 
     private fun loadFromAssets(): List<RadarCamera> {
+        val assetName = runCatching {
+            val list = context.assets.list("")?.toSet().orEmpty()
+            if ("uz_cameras.json" in list) "uz_cameras.json" else "nukus_cameras.json"
+        }.getOrDefault("uz_cameras.json")
+
         return runCatching {
-            val raw = context.assets.open("nukus_cameras.json").bufferedReader(Charsets.UTF_8).use {
+            val raw = context.assets.open(assetName).bufferedReader(Charsets.UTF_8).use {
                 it.readText()
             }
             parseJsonArray(raw)
@@ -52,7 +71,7 @@ class CameraRepository private constructor(private val context: Context) {
     private fun saveToDisk(list: List<RadarCamera>) {
         val arr = JSONArray()
         list.forEach { arr.put(it.toJson()) }
-        dbFile.writeText(arr.toString(2), Charsets.UTF_8)
+        dbFile.writeText(arr.toString(), Charsets.UTF_8)
     }
 
     @Synchronized
@@ -94,6 +113,34 @@ class CameraRepository private constructor(private val context: Context) {
         _cameras.value = defaults
     }
 
+    suspend fun syncFromRemote(url: String = DEFAULT_OTA_URL): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 20000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "UZAntiradar/1.2")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                error("HTTP $code")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val remoteList = parseJsonArray(body)
+            if (remoteList.isEmpty()) error("Bo'sh baza qaytdi")
+
+            synchronized(this@CameraRepository) {
+                val userCameras = _cameras.value.filter { it.source == "user" }
+                val merged = userCameras + remoteList
+                saveToDisk(merged)
+                _cameras.value = merged
+                merged.size
+            }
+        }
+    }
+
     fun exportJsonString(): String {
         val arr = JSONArray()
         _cameras.value.forEach { arr.put(it.toJson()) }
@@ -101,6 +148,9 @@ class CameraRepository private constructor(private val context: Context) {
     }
 
     companion object {
+        const val DEFAULT_OTA_URL =
+            "https://raw.githubusercontent.com/shuxrat7072info-crypto/nukus-antiradar/main/app/src/main/assets/uz_cameras.json"
+
         @Volatile
         private var instance: CameraRepository? = null
 

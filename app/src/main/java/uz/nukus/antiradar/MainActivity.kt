@@ -14,6 +14,8 @@ import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -35,6 +37,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.overlay.MapEventsOverlay
@@ -44,6 +49,7 @@ import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.databinding.ActivityMainBinding
 import uz.nukus.antiradar.engine.AlertStage
+import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.engine.RadarUiState
 import uz.nukus.antiradar.model.CameraType
@@ -60,6 +66,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraAdapter: CameraAdapter
 
     private val cameraMarkers = mutableListOf<Marker>()
+    private val markerIconCache = HashMap<String, BitmapDrawable>()
+    private val mapRefreshHandler = Handler(Looper.getMainLooper())
+    private val mapRefreshRunnable = Runnable { refreshVisibleMapMarkers() }
+
     private var userMarker: Marker? = null
     private var lastMapCenterInitialized = false
     private var currentSearchQuery = ""
@@ -127,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         setupCameraListAndSettings()
         applyThemeMode()
         applyKeepScreenOn()
+        applyHudMirrorMode()
         observeState()
     }
 
@@ -137,6 +148,7 @@ class MainActivity : AppCompatActivity() {
             binding.viewCameras.visibility = if (item.itemId == R.id.nav_cameras) View.VISIBLE else View.GONE
             if (item.itemId == R.id.nav_map) {
                 binding.osmMap.onResume()
+                scheduleMapMarkerRefresh()
             }
             true
         }
@@ -189,6 +201,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnHudMirror.setOnClickListener {
+            settings.hudMirrorMode = !settings.hudMirrorMode
+            applyHudMirrorMode()
+        }
+
+        binding.btnResetTrip.setOnClickListener {
+            if (RadarStateHolder.state.value.isRunning) {
+                sendServiceAction(RadarService.ACTION_RESET_TRIP)
+            } else {
+                RadarStateHolder.update {
+                    it.copy(tripDistanceMeters = 0.0, maxSpeedKmh = 0, avgSpeedKmh = 0, camerasAlertedCount = 0)
+                }
+            }
+            Toast.makeText(this, "Safar statistikasi nollandi", Toast.LENGTH_SHORT).show()
+        }
+
         binding.btnAddCameraHere.setOnClickListener {
             val state = RadarStateHolder.state.value
             val bearing = if (state.bearing >= 0f) state.bearing.toDouble() else -1.0
@@ -213,6 +241,18 @@ class MainActivity : AppCompatActivity() {
         })
         binding.osmMap.overlays.add(eventsOverlay)
 
+        binding.osmMap.addMapListener(object : MapListener {
+            override fun onScroll(event: ScrollEvent?): Boolean {
+                scheduleMapMarkerRefresh()
+                return false
+            }
+
+            override fun onZoom(event: ZoomEvent?): Boolean {
+                scheduleMapMarkerRefresh()
+                return false
+            }
+        })
+
         updateRotateButtonLabel()
         binding.btnToggleRotate.setOnClickListener {
             settings.autoRotateMap = !settings.autoRotateMap
@@ -222,6 +262,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnPickRegion.setOnClickListener { showRegionPickerDialog() }
+
         binding.fabCenterGps.setOnClickListener {
             val state = RadarStateHolder.state.value
             val target = if (state.hasGpsFix) {
@@ -229,7 +271,8 @@ class MainActivity : AppCompatActivity() {
             } else {
                 GeoPoint(NUKUS_LAT, NUKUS_LON)
             }
-            binding.osmMap.controller.animateTo(target, 15.5, 600L)
+            binding.osmMap.controller.animateTo(target, 15.0, 500L)
+            scheduleMapMarkerRefresh()
         }
     }
 
@@ -237,7 +280,8 @@ class MainActivity : AppCompatActivity() {
         cameraAdapter = CameraAdapter(
             onCameraClick = { camera ->
                 binding.bottomNav.selectedItemId = R.id.nav_map
-                binding.osmMap.controller.animateTo(GeoPoint(camera.lat, camera.lon), 16.5, 600L)
+                binding.osmMap.controller.animateTo(GeoPoint(camera.lat, camera.lon), 16.0, 500L)
+                scheduleMapMarkerRefresh()
             },
             onDeleteClick = { camera ->
                 AlertDialog.Builder(this)
@@ -279,6 +323,16 @@ class MainActivity : AppCompatActivity() {
             updateSettingsButtons()
         }
 
+        binding.btnHighwayModeSetting.setOnClickListener {
+            settings.highwayModeAuto = !settings.highwayModeAuto
+            updateSettingsButtons()
+        }
+
+        binding.btnAudioFocusSetting.setOnClickListener {
+            settings.audioFocusEnabled = !settings.audioFocusEnabled
+            updateSettingsButtons()
+        }
+
         binding.btnKeepScreenSetting.setOnClickListener {
             settings.keepScreenOn = !settings.keepScreenOn
             applyKeepScreenOn()
@@ -289,16 +343,39 @@ class MainActivity : AppCompatActivity() {
             val json = repository.exportJsonString()
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Nukus Antiradar kameralari")
+                putExtra(Intent.EXTRA_SUBJECT, "UZ Antiradar kameralari")
                 putExtra(Intent.EXTRA_TEXT, json)
             }
             startActivity(Intent.createChooser(sendIntent, "Bazani ulashish"))
         }
 
+        binding.btnUpdateOta.setOnClickListener {
+            binding.btnUpdateOta.isEnabled = false
+            binding.btnUpdateOta.text = "Yuklanmoqda..."
+            lifecycleScope.launch {
+                val res = repository.syncFromRemote()
+                binding.btnUpdateOta.isEnabled = true
+                binding.btnUpdateOta.text = "Bazani yangilash (OTA)"
+                res.onSuccess { total ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Baza yangilandi! Jami: $total ta kamera",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Yangilab bo'lmadi: ${err.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
         binding.btnResetCameras.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("Bazani tiklash")
-                .setMessage("Barcha kameralar boshlang'ich Nukus OpenStreetMap bazasiga qaytarilsinmi?")
+                .setMessage("Barcha kameralar ilova ichidagi standart O'zbekiston bazasiga qaytarilsinmi?")
                 .setPositiveButton("Tiklash") { _, _ ->
                     repository.resetToDefault()
                     Toast.makeText(this, "Baza tiklandi", Toast.LENGTH_SHORT).show()
@@ -319,7 +396,7 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     repository.cameras.collect { cameras ->
                         submitFilteredCameras(cameras)
-                        refreshMapMarkers(cameras)
+                        scheduleMapMarkerRefresh()
                         RadarStateHolder.update { it.copy(cameraCount = cameras.size) }
                     }
                 }
@@ -328,22 +405,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun submitFilteredCameras(allCameras: List<RadarCamera>) {
+        val state = RadarStateHolder.state.value
         val q = currentSearchQuery.lowercase(Locale.getDefault())
-        val filtered = if (q.isBlank()) {
-            allCameras
+        val baseList = if (q.isBlank()) {
+            allCameras.sortedWith(
+                compareBy<RadarCamera> { it.source != "user" }
+                    .thenBy { GeoUtils.distanceMeters(state.latitude, state.longitude, it.lat, it.lon) }
+            ).take(200)
         } else {
             allCameras.filter { cam ->
                 cam.name.lowercase(Locale.getDefault()).contains(q) ||
                     cam.type.labelUz.lowercase(Locale.getDefault()).contains(q) ||
                     cam.type.shortBadge.lowercase(Locale.getDefault()).contains(q) ||
                     cam.speedLimit.toString().contains(q)
-            }
+            }.take(250)
         }
-        cameraAdapter.submitList(filtered)
+        cameraAdapter.submitList(baseList)
         binding.tvCameraListHeader.text = if (q.isBlank()) {
-            "Nukus kameralari (${allCameras.size} ta)"
+            "Eng yaqin kameralar (${baseList.size} / ${allCameras.size} ta)"
         } else {
-            "Topildi: ${filtered.size} / ${allCameras.size} ta"
+            "Topildi: ${baseList.size} ta (jami ${allCameras.size})"
         }
     }
 
@@ -360,12 +441,15 @@ class MainActivity : AppCompatActivity() {
 
         val total = repository.cameras.value.size
         binding.tvHeaderStatus.text = if (state.isRunning) {
-            "Faol • Nukus ($total ta kamera)"
+            "Faol • O'zbekiston ($total ta)"
         } else {
-            "O'chiq • Nukus ($total ta kamera)"
+            "O'chiq • O'zbekiston ($total ta)"
         }
 
         binding.tvSpeedKmh.text = state.speedKmh.toString()
+        val activeRange = if (state.isHighwayRangeActive) 950 else settings.alertDistanceMeters
+        val rangeLabel = if (state.isHighwayRangeActive) "Trassa" else "Shahar"
+        binding.tvSpeedUnit.text = "km/soat • $rangeLabel (${activeRange}m)"
 
         if (!state.isRunning) {
             binding.tvGpsBadge.text = "RADAR O'CHIQ"
@@ -409,11 +493,16 @@ class MainActivity : AppCompatActivity() {
             binding.tvAlertBadge.text = "XAVFSIZ"
             binding.tvAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             binding.tvAlertTitle.text = "Yaqin orada kamera yo'q"
-            binding.tvAlertDistance.text = "Nukus shahri bo'ylab xavfsiz harakat"
+            binding.tvAlertDistance.text = "O'zbekiston bo'ylab xavfsiz harakat"
             binding.tvAlertDistance.setTextColor(secondaryTextColor)
             binding.pbAlertDistance.visibility = View.GONE
             binding.tvSpeedKmh.setTextColor(primaryTextColor)
         }
+
+        binding.tvTripDistance.text = String.format(Locale.US, "%.1f km", state.tripDistanceMeters / 1000.0)
+        binding.tvTripMaxSpeed.text = "Max: ${state.maxSpeedKmh}"
+        binding.tvTripAvgSpeed.text = "O'rt: ${state.avgSpeedKmh}"
+        binding.tvTripCameras.text = "Kam: ${state.camerasAlertedCount}"
 
         if (state.isRunning) {
             binding.btnToggleRadar.text = getString(R.string.btn_stop_radar)
@@ -438,6 +527,7 @@ class MainActivity : AppCompatActivity() {
             if (!lastMapCenterInitialized) {
                 binding.osmMap.controller.setCenter(GeoPoint(state.latitude, state.longitude))
                 lastMapCenterInitialized = true
+                scheduleMapMarkerRefresh()
             } else if (settings.autoRotateMap && binding.viewMap.visibility == View.VISIBLE) {
                 if (state.hasBearing && state.speedKmh >= 8) {
                     binding.osmMap.mapOrientation = -state.bearing
@@ -445,6 +535,86 @@ class MainActivity : AppCompatActivity() {
                 binding.osmMap.controller.animateTo(GeoPoint(state.latitude, state.longitude))
             }
         }
+    }
+
+    private fun scheduleMapMarkerRefresh() {
+        mapRefreshHandler.removeCallbacks(mapRefreshRunnable)
+        mapRefreshHandler.postDelayed(mapRefreshRunnable, 220L)
+    }
+
+    private fun refreshVisibleMapMarkers() {
+        val cameras = repository.cameras.value
+        if (cameras.isEmpty()) return
+
+        val box = binding.osmMap.boundingBox
+        val center = binding.osmMap.mapCenter
+        val cLat = center.latitude
+        val cLon = center.longitude
+
+        val visible = if (box != null && box.latSpan > 0.0001) {
+            val latPad = box.latSpan * 0.2
+            val lonPad = box.lonSpan * 0.2
+            cameras.filter { cam ->
+                cam.lat in (box.latSouth - latPad)..(box.latNorth + latPad) &&
+                    cam.lon in (box.lonWest - lonPad)..(box.lonEast + lonPad)
+            }
+        } else {
+            cameras
+        }
+            .sortedBy { GeoUtils.distanceMeters(cLat, cLon, it.lat, it.lon) }
+            .take(140)
+
+        cameraMarkers.forEach { binding.osmMap.overlays.remove(it) }
+        cameraMarkers.clear()
+
+        visible.forEach { cam ->
+            val marker = Marker(binding.osmMap).apply {
+                position = GeoPoint(cam.lat, cam.lon)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                title = "${cam.name} (${cam.speedLimit} km/h)"
+                snippet = "${cam.type.labelUz} • ${if (cam.source == "user") "Shaxsiy" else cam.source.uppercase()}"
+                icon = getCachedMarkerDrawable(cam)
+            }
+            cameraMarkers.add(marker)
+            binding.osmMap.overlays.add(marker)
+        }
+        binding.tvMapZoomHint.text = "Ko'rinmoqda: ${visible.size} ta • Uzoq bosing → qo'shish"
+        binding.osmMap.invalidate()
+    }
+
+    private fun getCachedMarkerDrawable(camera: RadarCamera): BitmapDrawable {
+        val isUser = camera.source == "user"
+        val key = "${camera.speedLimit}_${camera.type.name}_$isUser"
+        return markerIconCache.getOrPut(key) { createCameraMarkerDrawable(camera) }
+    }
+
+    private fun showRegionPickerDialog() {
+        val regions = listOf(
+            "Nukus (Qoraqalpog'iston)" to GeoPoint(42.4619, 59.6166),
+            "Urganch (Xorazm)" to GeoPoint(41.5500, 60.6333),
+            "Toshkent" to GeoPoint(41.2995, 69.2401),
+            "Samarqand" to GeoPoint(39.6542, 66.9597),
+            "Buxoro" to GeoPoint(39.7747, 64.4286),
+            "Andijon" to GeoPoint(40.7821, 72.3442),
+            "Farg'ona" to GeoPoint(40.3842, 71.7843),
+            "Namangan" to GeoPoint(40.9983, 71.6726),
+            "Qarshi (Qashqadaryo)" to GeoPoint(38.8606, 65.7891),
+            "Termiz (Surxondaryo)" to GeoPoint(37.2242, 67.2783),
+            "Jizzax" to GeoPoint(40.1158, 67.8422),
+            "Navoiy" to GeoPoint(40.0844, 65.3792),
+            "Guliston (Sirdaryo)" to GeoPoint(40.4897, 68.7842)
+        )
+        val names = regions.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Hududni tanlang")
+            .setItems(names) { _, idx ->
+                val (label, point) = regions[idx]
+                binding.btnPickRegion.text = "Hudud: ${label.substringBefore(" ")} ▾"
+                binding.osmMap.mapOrientation = 0f
+                binding.osmMap.controller.animateTo(point, 13.0, 500L)
+                scheduleMapMarkerRefresh()
+            }
+            .show()
     }
 
     private fun applyThemeMode() {
@@ -479,15 +649,20 @@ class MainActivity : AppCompatActivity() {
         binding.tvRadarHint.setTextColor(textSec)
         binding.tvSettingsTitle.setTextColor(textPrim)
         binding.tvCameraListHeader.setTextColor(textSec)
+        binding.tvTripDistance.setTextColor(textPrim)
+        binding.tvTripMaxSpeed.setTextColor(textSec)
+        binding.tvTripAvgSpeed.setTextColor(textSec)
 
         if (isNight) {
             binding.cardSpeedometer.setBackgroundResource(R.drawable.bg_card_dark)
             binding.cardAlert.setBackgroundResource(R.drawable.bg_card_dark)
+            binding.cardTripStats.setBackgroundResource(R.drawable.bg_card_dark)
             binding.cardSettings.setBackgroundResource(R.drawable.bg_card_dark)
             binding.etSearchCamera.setBackgroundResource(R.drawable.bg_card_dark)
         } else {
             binding.cardSpeedometer.setBackgroundColor(surface)
             binding.cardAlert.setBackgroundColor(surface)
+            binding.cardTripStats.setBackgroundColor(surface)
             binding.cardSettings.setBackgroundColor(surface)
             binding.etSearchCamera.setBackgroundColor(surface)
         }
@@ -496,10 +671,14 @@ class MainActivity : AppCompatActivity() {
         binding.etSearchCamera.setHintTextColor(textSec)
         binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(elevated)
         binding.btnToggleOverlay.setTextColor(textPrim)
+        binding.btnHudMirror.backgroundTintList = ColorStateList.valueOf(elevated)
+        binding.btnHudMirror.setTextColor(textPrim)
         binding.btnThemeMode.setTextColor(textPrim)
         binding.btnSoundMode.setTextColor(textPrim)
         binding.btnDistanceSetting.setTextColor(textPrim)
         binding.btnToleranceSetting.setTextColor(textPrim)
+        binding.btnHighwayModeSetting.setTextColor(textPrim)
+        binding.btnAudioFocusSetting.setTextColor(textPrim)
         binding.btnKeepScreenSetting.setTextColor(textPrim)
 
         window.statusBarColor = bg
@@ -519,22 +698,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshMapMarkers(cameras: List<RadarCamera>) {
-        cameraMarkers.forEach { binding.osmMap.overlays.remove(it) }
-        cameraMarkers.clear()
-
-        cameras.forEach { cam ->
-            val marker = Marker(binding.osmMap).apply {
-                position = GeoPoint(cam.lat, cam.lon)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                title = "${cam.name} (${cam.speedLimit} km/h)"
-                snippet = "${cam.type.labelUz} • ${if (cam.source == "user") "Shaxsiy" else "OSM"}"
-                icon = createCameraMarkerDrawable(cam)
-            }
-            cameraMarkers.add(marker)
-            binding.osmMap.overlays.add(marker)
-        }
-        binding.osmMap.invalidate()
+    private fun applyHudMirrorMode() {
+        val sx = if (settings.hudMirrorMode) -1f else 1f
+        binding.cardSpeedometer.scaleX = sx
+        binding.cardAlert.scaleX = sx
+        binding.cardTripStats.scaleX = sx
+        binding.btnHudMirror.text = if (settings.hudMirrorMode) "HUD Ko'zgu: ON" else "HUD Ko'zgu: OFF"
     }
 
     private fun updateUserMapMarker(lat: Double, lon: Double) {
@@ -562,7 +731,7 @@ class MainActivity : AppCompatActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 speeds.map { "$it km/h" }
             )
-            setSelection(4) // 60 km/h default
+            setSelection(4)
         }
 
         val types = CameraType.entries.toTypedArray()
@@ -679,6 +848,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateSettingsButtons() {
         binding.btnDistanceSetting.text = "Masofa: ${settings.alertDistanceMeters} m"
         binding.btnToleranceSetting.text = "Chegara: +${settings.speedToleranceKmh} km/h"
+        binding.btnHighwayModeSetting.text = if (settings.highwayModeAuto) "Trassa: Avto (950m)" else "Trassa: Oddiy"
+        binding.btnAudioFocusSetting.text = if (settings.audioFocusEnabled) "Musiqa pasaytirish: ON" else "Musiqa pasaytirish: OFF"
         binding.btnKeepScreenSetting.text = if (settings.keepScreenOn) "Ekran: Yoniq" else "Ekran: Oddiy"
     }
 
@@ -729,6 +900,11 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         binding.osmMap.onPause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        mapRefreshHandler.removeCallbacks(mapRefreshRunnable)
+        super.onDestroy()
     }
 
     companion object {
