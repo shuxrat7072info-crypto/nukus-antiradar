@@ -917,7 +917,7 @@ class MainActivity : AppCompatActivity() {
         val overlay = directedOverlay ?: DirectedLocationOverlay(this).apply {
             isEnabled = true
             setShowAccuracy(true)
-            setDirectionArrow(createUserDotBitmap(), createUserArrowBitmap())
+            setDirectionArrow(createUserArrowBitmap())
             directedOverlay = this
             binding.osmMap.overlays.add(this)
         }
@@ -1030,21 +1030,6 @@ class MainActivity : AppCompatActivity() {
             canvas.drawCircle(size - 10f, 10f, 7f, userBadgePaint)
         }
         return BitmapDrawable(resources, bmp)
-    }
-
-    private fun createUserDotBitmap(): Bitmap {
-        val size = 56
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
-        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#331F6FEB") }
-        val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1F6FEB") }
-        canvas.drawCircle(cx, cy, 24f, halo)
-        canvas.drawCircle(cx, cy, 15f, outer)
-        canvas.drawCircle(cx, cy, 10f, inner)
-        return bmp
     }
 
     private fun createUserArrowBitmap(): Bitmap {
