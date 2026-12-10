@@ -44,9 +44,12 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import uz.nukus.antiradar.data.AppLanguage
+import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
+import uz.nukus.antiradar.data.VoiceLanguage
 import uz.nukus.antiradar.databinding.ActivityMainBinding
 import uz.nukus.antiradar.engine.AlertStage
 import uz.nukus.antiradar.engine.GeoUtils
@@ -138,6 +141,7 @@ class MainActivity : AppCompatActivity() {
         applyThemeMode()
         applyKeepScreenOn()
         applyHudMirrorMode()
+        applyLanguage()
         observeState()
     }
 
@@ -165,6 +169,8 @@ class MainActivity : AppCompatActivity() {
             settings.soundMode = next
             updateSoundButtonLabel()
         }
+
+        binding.btnAppLang.setOnClickListener { showAppLanguageDialog() }
 
         binding.btnThemeMode.setOnClickListener {
             settings.isNightMode = !settings.isNightMode
@@ -339,6 +345,9 @@ class MainActivity : AppCompatActivity() {
             updateSettingsButtons()
         }
 
+        binding.btnAppLangSetting.setOnClickListener { showAppLanguageDialog() }
+        binding.btnVoiceLangSetting.setOnClickListener { showVoiceLanguageDialog() }
+
         binding.btnExportCameras.setOnClickListener {
             val json = repository.exportJsonString()
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -416,6 +425,9 @@ class MainActivity : AppCompatActivity() {
             allCameras.filter { cam ->
                 cam.name.lowercase(Locale.getDefault()).contains(q) ||
                     cam.type.labelUz.lowercase(Locale.getDefault()).contains(q) ||
+                    cam.type.labelKaa.lowercase(Locale.getDefault()).contains(q) ||
+                    cam.type.labelRu.lowercase(Locale.getDefault()).contains(q) ||
+                    cam.type.labelEn.lowercase(Locale.getDefault()).contains(q) ||
                     cam.type.shortBadge.lowercase(Locale.getDefault()).contains(q) ||
                     cam.speedLimit.toString().contains(q)
             }.take(250)
@@ -439,26 +451,22 @@ class MainActivity : AppCompatActivity() {
             if (isNight) R.color.text_secondary else R.color.text_secondary_light
         )
 
+        val lang = settings.appLanguage
         val total = repository.cameras.value.size
-        binding.tvHeaderStatus.text = if (state.isRunning) {
-            "Faol • O'zbekiston ($total ta)"
-        } else {
-            "O'chiq • O'zbekiston ($total ta)"
-        }
+        binding.tvHeaderStatus.text = AppStrings.statusHeader(lang, state.isRunning, total)
 
         binding.tvSpeedKmh.text = state.speedKmh.toString()
         val activeRange = if (state.isHighwayRangeActive) 950 else settings.alertDistanceMeters
-        val rangeLabel = if (state.isHighwayRangeActive) "Trassa" else "Shahar"
-        binding.tvSpeedUnit.text = "km/soat • $rangeLabel (${activeRange}m)"
+        binding.tvSpeedUnit.text = AppStrings.speedUnit(lang, state.isHighwayRangeActive, activeRange)
 
         if (!state.isRunning) {
-            binding.tvGpsBadge.text = "RADAR O'CHIQ"
+            binding.tvGpsBadge.text = AppStrings.gpsOff(lang)
             binding.tvGpsBadge.setTextColor(secondaryTextColor)
         } else if (state.hasGpsFix) {
-            binding.tvGpsBadge.text = "GPS FAOL"
+            binding.tvGpsBadge.text = AppStrings.gpsActive(lang)
             binding.tvGpsBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
         } else {
-            binding.tvGpsBadge.text = "GPS QIDIRILMOQDA..."
+            binding.tvGpsBadge.text = AppStrings.gpsSearching(lang)
             binding.tvGpsBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
         }
 
@@ -469,17 +477,18 @@ class MainActivity : AppCompatActivity() {
                 if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
             )
             binding.tvAlertLimit.text = alert.camera.speedLimit.toString()
-            binding.tvAlertBadge.text = when (alert.stage) {
-                AlertStage.OVERSPEED -> "TEZLIK OSHDI! • ${alert.camera.type.shortBadge}"
-                AlertStage.NEAR -> "JUDA YAQIN • ${alert.camera.type.shortBadge}"
-                AlertStage.FAR -> "OLDINDA • ${alert.camera.type.shortBadge}"
+            val stageTag = when (alert.stage) {
+                AlertStage.OVERSPEED -> AppStrings.overspeedTag(lang)
+                AlertStage.NEAR -> AppStrings.nearTag(lang)
+                AlertStage.FAR -> AppStrings.farTag(lang)
             }
+            binding.tvAlertBadge.text = "$stageTag • ${alert.camera.type.shortBadge}"
             binding.tvAlertBadge.setTextColor(accentColor)
-            binding.tvAlertTitle.text = "${alert.camera.name} • ${alert.camera.type.labelUz}"
+            binding.tvAlertTitle.text = "${alert.camera.name} • ${AppStrings.cameraLabel(alert.camera.type, lang)}"
             binding.tvAlertDistance.text = if (alert.isOverspeed) {
-                "TEZLIKNI PASAYTIRING! Masofa: ${alert.distanceMeters} m"
+                AppStrings.slowDownText(lang, alert.distanceMeters)
             } else {
-                "Masofa: ${alert.distanceMeters} m • Cheklov: ${alert.camera.speedLimit} km/h"
+                AppStrings.approachText(lang, alert.distanceMeters, alert.camera.speedLimit)
             }
             binding.tvAlertDistance.setTextColor(accentColor)
             binding.pbAlertDistance.visibility = View.VISIBLE
@@ -490,10 +499,10 @@ class MainActivity : AppCompatActivity() {
             )
         } else {
             binding.tvAlertLimit.text = "60"
-            binding.tvAlertBadge.text = "XAVFSIZ"
+            binding.tvAlertBadge.text = AppStrings.safeBadge(lang)
             binding.tvAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
-            binding.tvAlertTitle.text = "Yaqin orada kamera yo'q"
-            binding.tvAlertDistance.text = "O'zbekiston bo'ylab xavfsiz harakat"
+            binding.tvAlertTitle.text = AppStrings.noCameraTitle(lang)
+            binding.tvAlertDistance.text = AppStrings.noCameraSubtitle(lang)
             binding.tvAlertDistance.setTextColor(secondaryTextColor)
             binding.pbAlertDistance.visibility = View.GONE
             binding.tvSpeedKmh.setTextColor(primaryTextColor)
@@ -501,26 +510,22 @@ class MainActivity : AppCompatActivity() {
 
         binding.tvTripDistance.text = String.format(Locale.US, "%.1f km", state.tripDistanceMeters / 1000.0)
         binding.tvTripMaxSpeed.text = "Max: ${state.maxSpeedKmh}"
-        binding.tvTripAvgSpeed.text = "O'rt: ${state.avgSpeedKmh}"
-        binding.tvTripCameras.text = "Kam: ${state.camerasAlertedCount}"
+        binding.tvTripAvgSpeed.text = "Avg: ${state.avgSpeedKmh}"
+        binding.tvTripCameras.text = "Cam: ${state.camerasAlertedCount}"
 
         if (state.isRunning) {
-            binding.btnToggleRadar.text = getString(R.string.btn_stop_radar)
+            binding.btnToggleRadar.text = AppStrings.btnStopRadar(lang)
             binding.btnToggleRadar.backgroundTintList = ColorStateList.valueOf(
                 ContextCompat.getColor(this, R.color.accent_red)
             )
         } else {
-            binding.btnToggleRadar.text = getString(R.string.btn_start_radar)
+            binding.btnToggleRadar.text = AppStrings.btnStartRadar(lang)
             binding.btnToggleRadar.backgroundTintList = ColorStateList.valueOf(
                 ContextCompat.getColor(this, R.color.accent_green)
             )
         }
 
-        binding.btnToggleOverlay.text = if (state.isOverlayActive) {
-            getString(R.string.btn_overlay_on)
-        } else {
-            getString(R.string.btn_overlay_off)
-        }
+        binding.btnToggleOverlay.text = AppStrings.btnOverlay(lang, state.isOverlayActive)
 
         if (state.hasGpsFix) {
             updateUserMapMarker(state.latitude, state.longitude)
@@ -619,7 +624,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyThemeMode() {
         val isNight = settings.isNightMode
-        binding.btnThemeMode.text = if (isNight) "Tun" else "Kun"
+        binding.btnThemeMode.text = AppStrings.themeLabel(settings.appLanguage, isNight)
 
         val bg = ContextCompat.getColor(this, if (isNight) R.color.bg_dark else R.color.bg_light)
         val surface = ContextCompat.getColor(this, if (isNight) R.color.surface_dark else R.color.surface_light)
@@ -673,6 +678,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnToggleOverlay.setTextColor(textPrim)
         binding.btnHudMirror.backgroundTintList = ColorStateList.valueOf(elevated)
         binding.btnHudMirror.setTextColor(textPrim)
+        binding.btnAppLang.setTextColor(textPrim)
         binding.btnThemeMode.setTextColor(textPrim)
         binding.btnSoundMode.setTextColor(textPrim)
         binding.btnDistanceSetting.setTextColor(textPrim)
@@ -680,6 +686,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnHighwayModeSetting.setTextColor(textPrim)
         binding.btnAudioFocusSetting.setTextColor(textPrim)
         binding.btnKeepScreenSetting.setTextColor(textPrim)
+        binding.btnAppLangSetting.setTextColor(textPrim)
+        binding.btnVoiceLangSetting.setTextColor(textPrim)
 
         window.statusBarColor = bg
         window.navigationBarColor = surface
@@ -703,7 +711,53 @@ class MainActivity : AppCompatActivity() {
         binding.cardSpeedometer.scaleX = sx
         binding.cardAlert.scaleX = sx
         binding.cardTripStats.scaleX = sx
-        binding.btnHudMirror.text = if (settings.hudMirrorMode) "HUD Ko'zgu: ON" else "HUD Ko'zgu: OFF"
+        binding.btnHudMirror.text = AppStrings.btnHudMirror(settings.appLanguage, settings.hudMirrorMode)
+    }
+
+    private fun showAppLanguageDialog() {
+        val langs = AppLanguage.entries.toTypedArray()
+        val labels = langs.map { it.displayName }.toTypedArray()
+        val currentIdx = langs.indexOf(settings.appLanguage).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(AppStrings.appLangDisplay(settings.appLanguage))
+            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
+                settings.appLanguage = langs[which]
+                applyLanguage()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showVoiceLanguageDialog() {
+        val voices = VoiceLanguage.entries.toTypedArray()
+        val labels = voices.map { it.displayName }.toTypedArray()
+        val currentIdx = voices.indexOf(settings.voiceLanguage).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(AppStrings.voiceLangDisplay(settings.voiceLanguage, settings.appLanguage))
+            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
+                settings.voiceLanguage = voices[which]
+                updateSettingsButtons()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun applyLanguage() {
+        val lang = settings.appLanguage
+        binding.btnAppLang.text = lang.shortCode
+        binding.btnThemeMode.text = AppStrings.themeLabel(lang, settings.isNightMode)
+        binding.bottomNav.menu.findItem(R.id.nav_radar).title = AppStrings.tabRadar(lang)
+        binding.bottomNav.menu.findItem(R.id.nav_map).title = AppStrings.tabMap(lang)
+        binding.bottomNav.menu.findItem(R.id.nav_cameras).title = AppStrings.tabCameras(lang)
+        binding.btnAddCameraHere.text = AppStrings.btnAddCamera(lang)
+        binding.tvRadarHint.text = AppStrings.hintRadar(lang)
+        binding.tvSettingsTitle.text = AppStrings.settingsTitle(lang)
+        binding.etSearchCamera.hint = AppStrings.searchHint(lang)
+        binding.btnHudMirror.text = AppStrings.btnHudMirror(lang, settings.hudMirrorMode)
+        updateSoundButtonLabel()
+        updateSettingsButtons()
+        cameraAdapter.setAppLanguage(lang)
+        renderRadarUi(RadarStateHolder.state.value)
     }
 
     private fun updateUserMapMarker(lat: Double, lon: Double) {
@@ -734,12 +788,13 @@ class MainActivity : AppCompatActivity() {
             setSelection(4)
         }
 
+        val lang = settings.appLanguage
         val types = CameraType.entries.toTypedArray()
         val typeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                types.map { it.labelUz }
+                types.map { AppStrings.cameraLabel(it, lang) }
             )
         }
 
@@ -830,11 +885,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSoundButtonLabel() {
-        binding.btnSoundMode.text = when (settings.soundMode) {
-            SoundMode.VOICE_AND_BEEP -> "Ovoz + Signal"
-            SoundMode.BEEP_ONLY -> "Faqat Signal"
-            SoundMode.MUTE -> "Ovoz o'chiq"
-        }
+        binding.btnSoundMode.text = AppStrings.soundModeLabel(settings.appLanguage, settings.soundMode)
     }
 
     private fun updateRotateButtonLabel() {
@@ -846,11 +897,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSettingsButtons() {
+        val lang = settings.appLanguage
         binding.btnDistanceSetting.text = "Masofa: ${settings.alertDistanceMeters} m"
         binding.btnToleranceSetting.text = "Chegara: +${settings.speedToleranceKmh} km/h"
         binding.btnHighwayModeSetting.text = if (settings.highwayModeAuto) "Trassa: Avto (950m)" else "Trassa: Oddiy"
         binding.btnAudioFocusSetting.text = if (settings.audioFocusEnabled) "Musiqa pasaytirish: ON" else "Musiqa pasaytirish: OFF"
         binding.btnKeepScreenSetting.text = if (settings.keepScreenOn) "Ekran: Yoniq" else "Ekran: Oddiy"
+        binding.btnAppLangSetting.text = AppStrings.appLangDisplay(lang)
+        binding.btnVoiceLangSetting.text = AppStrings.voiceLangDisplay(settings.voiceLanguage, lang)
     }
 
     private fun hasLocationPermission(): Boolean {

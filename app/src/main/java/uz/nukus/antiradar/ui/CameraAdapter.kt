@@ -8,6 +8,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import uz.nukus.antiradar.R
+import uz.nukus.antiradar.data.AppLanguage
+import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.model.RadarCamera
 import java.util.Locale
 
@@ -18,6 +20,7 @@ class CameraAdapter(
 
     private var items: List<RadarCamera> = emptyList()
     private var isNightMode: Boolean = true
+    private var appLanguage: AppLanguage = AppLanguage.UZ
 
     fun submitList(list: List<RadarCamera>) {
         items = list
@@ -27,6 +30,13 @@ class CameraAdapter(
     fun setNightMode(night: Boolean) {
         if (isNightMode != night) {
             isNightMode = night
+            notifyDataSetChanged()
+        }
+    }
+
+    fun setAppLanguage(lang: AppLanguage) {
+        if (appLanguage != lang) {
+            appLanguage = lang
             notifyDataSetChanged()
         }
     }
@@ -61,8 +71,16 @@ class CameraAdapter(
             }
 
             tvSpeed.text = camera.speedLimit.toString()
-            tvName.text = "${camera.name} • ${camera.type.labelUz}"
-            val srcLabel = if (camera.source == "user") "Shaxsiy" else "OSM"
+            tvName.text = "${camera.name} • ${AppStrings.cameraLabel(camera.type, appLanguage)}"
+            val srcLabel = when (camera.source) {
+                "user" -> when (appLanguage) {
+                    AppLanguage.UZ -> "Shaxsiy"
+                    AppLanguage.KAA -> "Jeke"
+                    AppLanguage.RU -> "Личная"
+                    AppLanguage.EN -> "Custom"
+                }
+                else -> camera.source.uppercase()
+            }
             tvCoords.text = String.format(
                 Locale.US,
                 "%.5f, %.5f • %s",
@@ -70,6 +88,13 @@ class CameraAdapter(
                 camera.lon,
                 srcLabel
             )
+
+            btnDelete.text = when (appLanguage) {
+                AppLanguage.UZ -> "O'chirish"
+                AppLanguage.KAA -> "Óshiriw"
+                AppLanguage.RU -> "Удалить"
+                AppLanguage.EN -> "Delete"
+            }
 
             itemView.setOnClickListener { onCameraClick(camera) }
             btnDelete.visibility = View.VISIBLE

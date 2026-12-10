@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import uz.nukus.antiradar.MainActivity
 import uz.nukus.antiradar.R
 import uz.nukus.antiradar.audio.AlertAudioManager
+import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.engine.GeoUtils
@@ -178,7 +179,13 @@ class RadarService : Service(), LocationListener {
         )
 
         if (alert != null && alert.shouldTriggerSound) {
-            audioManager.playAlert(alert, settings.soundMode, settings.audioFocusEnabled)
+            audioManager.playAlert(
+                alert = alert,
+                soundMode = settings.soundMode,
+                useAudioFocus = settings.audioFocusEnabled,
+                appLanguage = settings.appLanguage,
+                voiceLanguage = settings.voiceLanguage
+            )
         }
 
         val highwayActive = settings.highwayModeAuto && speedKmh >= 70
@@ -205,10 +212,11 @@ class RadarService : Service(), LocationListener {
 
         overlayController.update(RadarStateHolder.state.value)
 
+        val lang = settings.appLanguage
         val notifText = if (alert != null) {
-            "${alert.camera.type.labelUz} • ${alert.distanceMeters} m (${alert.camera.speedLimit} km/h)"
+            "${AppStrings.cameraLabel(alert.camera.type, lang)} • ${alert.distanceMeters} m (${alert.camera.speedLimit} km/h)"
         } else {
-            "Tezlik: $speedKmh km/h • O'zbekiston (${cameras.size} ta)"
+            "${AppStrings.statusHeader(lang, true, cameras.size)} • $speedKmh km/h"
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIFICATION_ID, buildNotification(notifText))

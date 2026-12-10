@@ -13,7 +13,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import uz.nukus.antiradar.data.AppLanguage
 import uz.nukus.antiradar.data.SoundMode
+import uz.nukus.antiradar.data.VoiceLanguage
 import uz.nukus.antiradar.engine.AlertStage
 import uz.nukus.antiradar.engine.RadarAlert
 import java.util.Locale
@@ -24,7 +26,10 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
     private var ttsReady = false
-    private var useRussianFallback = false
+    private var hasUzTts = false
+    private var hasRuTts = false
+    private var hasEnTts = false
+    private var activeVoiceCode: String? = null
     private var currentFocusRequest: AudioFocusRequest? = null
 
     private val toneGenerator = runCatching {
@@ -41,16 +46,10 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val uzResult = tts?.setLanguage(Locale("uz", "UZ"))
-            if (uzResult == TextToSpeech.LANG_MISSING_DATA || uzResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                val ruResult = tts?.setLanguage(Locale("ru", "RU"))
-                useRussianFallback =
-                    ruResult != TextToSpeech.LANG_MISSING_DATA && ruResult != TextToSpeech.LANG_NOT_SUPPORTED
-                ttsReady = useRussianFallback
-            } else {
-                useRussianFallback = false
-                ttsReady = true
-            }
+            hasUzTts = isLangSupported(Locale("uz", "UZ"))
+            hasRuTts = isLangSupported(Locale("ru", "RU"))
+            hasEnTts = isLangSupported(Locale.US)
+            ttsReady = hasUzTts || hasRuTts || hasEnTts
             tts?.setSpeechRate(1.08f)
             tts?.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -72,7 +71,18 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun playAlert(alert: RadarAlert, soundMode: SoundMode, useAudioFocus: Boolean) {
+    private fun isLangSupported(locale: Locale): Boolean {
+        val res = tts?.isLanguageAvailable(locale) ?: return false
+        return res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
+    }
+
+    fun playAlert(
+        alert: RadarAlert,
+        soundMode: SoundMode,
+        useAudioFocus: Boolean,
+        appLanguage: AppLanguage,
+        voiceLanguage: VoiceLanguage
+    ) {
         if (soundMode == SoundMode.MUTE) return
 
         vibrateForStage(alert.stage)
@@ -88,13 +98,61 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         toneGenerator?.startTone(tone, durationMs)
 
         if (soundMode == SoundMode.VOICE_AND_BEEP && ttsReady) {
-            val text = buildSpeechText(alert)
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "${alert.camera.id}_${alert.stage.name}")
-            mainHandler.removeCallbacks(releaseFocusRunnable)
-            mainHandler.postDelayed(releaseFocusRunnable, 4500L)
-        } else if (useAudioFocus) {
+            val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage)
+            if (chosenCode != null) {
+                if (chosenCode != activeVoiceCode) {
+                    val locale = when (chosenCode) {
+                        "uz" -> Locale("uz", "UZ")
+                        "ru" -> Locale("ru", "RU")
+                        else -> Locale.US
+                    }
+                    tts?.setLanguage(locale)
+                    activeVoiceCode = chosenCode
+                }
+                val text = buildSpeechText(alert, chosenCode)
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "${alert.camera.id}_${alert.stage.name}")
+                mainHandler.removeCallbacks(releaseFocusRunnable)
+                mainHandler.postDelayed(releaseFocusRunnable, 4500L)
+                return
+            }
+        }
+
+        if (useAudioFocus) {
             mainHandler.removeCallbacks(releaseFocusRunnable)
             mainHandler.postDelayed(releaseFocusRunnable, 600L)
+        }
+    }
+
+    private fun resolveVoiceCode(appLang: AppLanguage, voiceLang: VoiceLanguage): String? {
+        val preferred = when (voiceLang) {
+            VoiceLanguage.UZ -> "uz"
+            VoiceLanguage.RU -> "ru"
+            VoiceLanguage.EN -> "en"
+            VoiceLanguage.AUTO -> when (appLang) {
+                AppLanguage.UZ, AppLanguage.KAA -> "uz"
+                AppLanguage.RU -> "ru"
+                AppLanguage.EN -> "en"
+            }
+        }
+        return when (preferred) {
+            "uz" -> when {
+                hasUzTts -> "uz"
+                hasRuTts -> "ru"
+                hasEnTts -> "en"
+                else -> null
+            }
+            "ru" -> when {
+                hasRuTts -> "ru"
+                hasEnTts -> "en"
+                hasUzTts -> "uz"
+                else -> null
+            }
+            else -> when {
+                hasEnTts -> "en"
+                hasRuTts -> "ru"
+                hasUzTts -> "uz"
+                else -> null
+            }
         }
     }
 
@@ -122,17 +180,21 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         currentFocusRequest = null
     }
 
-    private fun buildSpeechText(alert: RadarAlert): String {
+    private fun buildSpeechText(alert: RadarAlert, code: String): String {
         val limit = alert.camera.speedLimit
         val dist = alert.distanceMeters
-        return if (useRussianFallback) {
-            when (alert.stage) {
+        return when (code) {
+            "ru" -> when (alert.stage) {
                 AlertStage.OVERSPEED -> "Снизьте скорость! Ограничение $limit"
                 AlertStage.NEAR -> "Внимание! ${alert.camera.type.labelRu}, $dist метров, лимит $limit"
                 AlertStage.FAR -> "Впереди ${alert.camera.type.labelRu}, $dist метров, ограничение $limit"
             }
-        } else {
-            when (alert.stage) {
+            "en" -> when (alert.stage) {
+                AlertStage.OVERSPEED -> "Slow down! Speed limit $limit"
+                AlertStage.NEAR -> "Attention! ${alert.camera.type.labelEn}, $dist meters, limit $limit"
+                AlertStage.FAR -> "Ahead ${alert.camera.type.labelEn}, $dist meters, speed limit $limit"
+            }
+            else -> when (alert.stage) {
                 AlertStage.OVERSPEED -> "Diqqat! Tezlikni pasaytiring, cheklov $limit"
                 AlertStage.NEAR -> "Yaqinlashdi! ${alert.camera.type.labelUz}, $dist metr, cheklov $limit"
                 AlertStage.FAR -> "Oldinda ${alert.camera.type.labelUz}, $dist metr, cheklov $limit"

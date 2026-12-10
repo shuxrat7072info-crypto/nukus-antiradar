@@ -43,6 +43,22 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAppLang"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="46dp"
+            android:paddingHorizontal="8dp"
+            android:text="UZ"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            app:cornerRadius="17dp"
+            app:strokeColor="@color/divider_dark" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnThemeMode"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
@@ -551,6 +567,37 @@
                         android:layout_weight="1"
                         android:text="Bazani tiklash"
                         android:textColor="@color/accent_amber"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/divider_dark" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAppLangSetting"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:text="Til: O'zbekcha"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/divider_dark" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnVoiceLangSetting"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:text="Ovoz: Avto"
+                        android:textColor="@color/text_primary"
                         android:textSize="11sp"
                         app:strokeColor="@color/divider_dark" />
                 </LinearLayout>

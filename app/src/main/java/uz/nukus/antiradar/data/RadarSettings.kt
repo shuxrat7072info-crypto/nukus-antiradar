@@ -55,6 +55,14 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUDIO_FOCUS, true)
         set(value) = prefs.edit().putBoolean(KEY_AUDIO_FOCUS, value).apply()
 
+    var appLanguage: AppLanguage
+        get() = AppLanguage.fromCode(prefs.getString(KEY_APP_LANG, AppLanguage.UZ.code))
+        set(value) = prefs.edit().putString(KEY_APP_LANG, value.code).apply()
+
+    var voiceLanguage: VoiceLanguage
+        get() = VoiceLanguage.fromCode(prefs.getString(KEY_VOICE_LANG, VoiceLanguage.AUTO.code))
+        set(value) = prefs.edit().putString(KEY_VOICE_LANG, value.code).apply()
+
     companion object {
         private const val KEY_ALERT_DISTANCE = "alert_distance_m"
         private const val KEY_SPEED_TOLERANCE = "speed_tolerance_kmh"
@@ -66,5 +74,7 @@ class RadarSettings(context: Context) {
         private const val KEY_HIGHWAY_MODE_AUTO = "highway_mode_auto"
         private const val KEY_HUD_MIRROR_MODE = "hud_mirror_mode"
         private const val KEY_AUDIO_FOCUS = "audio_focus_enabled"
+        private const val KEY_APP_LANG = "app_language"
+        private const val KEY_VOICE_LANG = "voice_language"
     }
 }
