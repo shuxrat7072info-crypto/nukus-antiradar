@@ -5,9 +5,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uz.nukus.antiradar.model.RadarCamera
 
+enum class AlertStage {
+    FAR,
+    NEAR,
+    OVERSPEED
+}
+
 data class RadarAlert(
     val camera: RadarCamera,
     val distanceMeters: Int,
+    val progressPercent: Int,
+    val stage: AlertStage,
     val isOverspeed: Boolean,
     val shouldTriggerSound: Boolean
 )
@@ -17,6 +25,7 @@ data class RadarUiState(
     val hasGpsFix: Boolean = false,
     val speedKmh: Int = 0,
     val bearing: Float = -1f,
+    val hasBearing: Boolean = false,
     val latitude: Double = 42.4619,
     val longitude: Double = 59.6166,
     val activeAlert: RadarAlert? = null,

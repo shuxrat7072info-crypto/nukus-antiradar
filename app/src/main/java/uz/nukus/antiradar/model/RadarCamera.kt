@@ -2,14 +2,18 @@ package uz.nukus.antiradar.model
 
 import org.json.JSONObject
 
-enum class CameraType(val labelUz: String) {
-    SPEED("Tezlik radari"),
-    RED_LIGHT("Chorraha kamerasi"),
-    SCHOOL_ZONE("Maktab hududi (30)"),
-    MOBILE_ZONE("Ko'chma radar nuqtasi");
+enum class CameraType(val labelUz: String, val shortBadge: String, val labelRu: String) {
+    SPEED("Tezlik radari", "RADAR", "Камера скорости"),
+    RED_LIGHT("Svetofor / Chorraha", "SVETOFOR", "Камера светофора"),
+    LANE_CAM("Chiziq / Yo'lak", "CHIZIQ", "Камера полосы"),
+    NO_STOP("To'xtash taqiqlangan", "NO STOP", "Камера остановки"),
+    SCHOOL_ZONE("Maktab hududi (30)", "MAKTAB", "Школьная зона"),
+    MOBILE_ZONE("Ko'chma radar ehtimoli", "MOBIL", "Мобильный радар"),
+    AVERAGE_ZONE("O'rtacha tezlik hududi", "HUDUD", "Контроль средней скорости");
 
     companion object {
         fun fromString(value: String?): CameraType {
+            if (value.equals("TRAFFIC_CAM", ignoreCase = true)) return RED_LIGHT
             return entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: SPEED
         }
     }

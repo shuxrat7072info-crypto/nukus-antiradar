@@ -3,6 +3,7 @@ package uz.nukus.antiradar.overlay
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.PixelFormat
 import android.provider.Settings
 import android.view.Gravity
@@ -11,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import uz.nukus.antiradar.MainActivity
@@ -30,6 +32,8 @@ class OverlayController(
     private var tvLimit: TextView? = null
     private var tvDistance: TextView? = null
     private var tvLabel: TextView? = null
+    private var pbDistance: ProgressBar? = null
+    private var flashToggle = false
 
     fun canDraw(): Boolean = Settings.canDrawOverlays(context)
 
@@ -57,6 +61,7 @@ class OverlayController(
         tvLimit = view.findViewById(R.id.tvOverlayLimit)
         tvDistance = view.findViewById(R.id.tvOverlayDistance)
         tvLabel = view.findViewById(R.id.tvOverlayLabel)
+        pbDistance = view.findViewById(R.id.pbOverlayDistance)
 
         val btnAdd = view.findViewById<TextView>(R.id.btnOverlayAddCam)
         btnAdd.setOnClickListener { onQuickAddClick() }
@@ -109,7 +114,7 @@ class OverlayController(
     }
 
     fun update(state: RadarUiState) {
-        if (rootView == null) return
+        val root = rootView ?: return
         tvSpeed?.text = state.speedKmh.toString()
 
         val alert = state.activeAlert
@@ -117,14 +122,32 @@ class OverlayController(
             alertBox?.visibility = View.VISIBLE
             tvLimit?.text = alert.camera.speedLimit.toString()
             tvDistance?.text = "${alert.distanceMeters} m"
-            tvLabel?.text = alert.camera.type.labelUz.take(14)
+            tvLabel?.text = alert.camera.type.shortBadge
+            pbDistance?.progress = alert.progressPercent
 
-            val speedColor = if (alert.isOverspeed) R.color.accent_red else R.color.text_primary
-            val distColor = if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
-            tvSpeed?.setTextColor(ContextCompat.getColor(context, speedColor))
-            tvDistance?.setTextColor(ContextCompat.getColor(context, distColor))
+            val accentColor = ContextCompat.getColor(
+                context,
+                if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
+            )
+            val speedColor = ContextCompat.getColor(
+                context,
+                if (alert.isOverspeed) R.color.accent_red else R.color.text_primary
+            )
+            tvSpeed?.setTextColor(speedColor)
+            tvDistance?.setTextColor(accentColor)
+            pbDistance?.progressTintList = ColorStateList.valueOf(accentColor)
+
+            if (alert.isOverspeed) {
+                flashToggle = !flashToggle
+                root.setBackgroundResource(
+                    if (flashToggle) R.drawable.bg_overlay_card_alert else R.drawable.bg_overlay_card
+                )
+            } else {
+                root.setBackgroundResource(R.drawable.bg_overlay_card)
+            }
         } else {
             alertBox?.visibility = View.GONE
+            root.setBackgroundResource(R.drawable.bg_overlay_card)
             tvSpeed?.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
         }
     }
@@ -139,5 +162,6 @@ class OverlayController(
         tvLimit = null
         tvDistance = null
         tvLabel = null
+        pbDistance = null
     }
 }

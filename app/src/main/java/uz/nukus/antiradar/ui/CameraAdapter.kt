@@ -1,9 +1,11 @@
 package uz.nukus.antiradar.ui
 
+import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import uz.nukus.antiradar.R
 import uz.nukus.antiradar.model.RadarCamera
@@ -15,10 +17,18 @@ class CameraAdapter(
 ) : RecyclerView.Adapter<CameraAdapter.CameraViewHolder>() {
 
     private var items: List<RadarCamera> = emptyList()
+    private var isNightMode: Boolean = true
 
     fun submitList(list: List<RadarCamera>) {
         items = list
         notifyDataSetChanged()
+    }
+
+    fun setNightMode(night: Boolean) {
+        if (isNightMode != night) {
+            isNightMode = night
+            notifyDataSetChanged()
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CameraViewHolder {
@@ -39,8 +49,19 @@ class CameraAdapter(
         private val btnDelete: TextView = itemView.findViewById(R.id.btnItemDelete)
 
         fun bind(camera: RadarCamera) {
+            val ctx = itemView.context
+            if (isNightMode) {
+                itemView.setBackgroundResource(R.drawable.bg_card_dark)
+                tvName.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                tvCoords.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+            } else {
+                itemView.setBackgroundColor(Color.WHITE)
+                tvName.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary_light))
+                tvCoords.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary_light))
+            }
+
             tvSpeed.text = camera.speedLimit.toString()
-            tvName.text = "${camera.name} (${camera.type.labelUz})"
+            tvName.text = "${camera.name} • ${camera.type.labelUz}"
             val srcLabel = if (camera.source == "user") "Shaxsiy" else "OSM"
             tvCoords.text = String.format(
                 Locale.US,

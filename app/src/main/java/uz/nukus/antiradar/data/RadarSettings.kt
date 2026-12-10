@@ -31,10 +31,25 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_OVERLAY_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_OVERLAY_ENABLED, value).apply()
 
+    var isNightMode: Boolean
+        get() = prefs.getBoolean(KEY_NIGHT_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_NIGHT_MODE, value).apply()
+
+    var autoRotateMap: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ROTATE_MAP, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ROTATE_MAP, value).apply()
+
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true)
+        set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+
     companion object {
         private const val KEY_ALERT_DISTANCE = "alert_distance_m"
         private const val KEY_SPEED_TOLERANCE = "speed_tolerance_kmh"
         private const val KEY_SOUND_MODE = "sound_mode"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
+        private const val KEY_NIGHT_MODE = "night_mode"
+        private const val KEY_AUTO_ROTATE_MAP = "auto_rotate_map"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     }
 }

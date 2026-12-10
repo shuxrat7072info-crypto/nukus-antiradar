@@ -3,16 +3,22 @@ package uz.nukus.antiradar
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
+import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -37,12 +43,14 @@ import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.databinding.ActivityMainBinding
+import uz.nukus.antiradar.engine.AlertStage
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.engine.RadarUiState
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
 import uz.nukus.antiradar.service.RadarService
 import uz.nukus.antiradar.ui.CameraAdapter
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -54,6 +62,19 @@ class MainActivity : AppCompatActivity() {
     private val cameraMarkers = mutableListOf<Marker>()
     private var userMarker: Marker? = null
     private var lastMapCenterInitialized = false
+    private var currentSearchQuery = ""
+
+    private val darkMapFilter: ColorMatrixColorFilter by lazy {
+        val invertMatrix = ColorMatrix(
+            floatArrayOf(
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        ColorMatrixColorFilter(invertMatrix)
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -104,6 +125,8 @@ class MainActivity : AppCompatActivity() {
         setupRadarControls()
         setupMap()
         setupCameraListAndSettings()
+        applyThemeMode()
+        applyKeepScreenOn()
         observeState()
     }
 
@@ -129,6 +152,12 @@ class MainActivity : AppCompatActivity() {
             }
             settings.soundMode = next
             updateSoundButtonLabel()
+        }
+
+        binding.btnThemeMode.setOnClickListener {
+            settings.isNightMode = !settings.isNightMode
+            applyThemeMode()
+            renderRadarUi(RadarStateHolder.state.value)
         }
 
         binding.btnToggleRadar.setOnClickListener {
@@ -184,6 +213,15 @@ class MainActivity : AppCompatActivity() {
         })
         binding.osmMap.overlays.add(eventsOverlay)
 
+        updateRotateButtonLabel()
+        binding.btnToggleRotate.setOnClickListener {
+            settings.autoRotateMap = !settings.autoRotateMap
+            updateRotateButtonLabel()
+            if (!settings.autoRotateMap) {
+                binding.osmMap.mapOrientation = 0f
+            }
+        }
+
         binding.fabCenterGps.setOnClickListener {
             val state = RadarStateHolder.state.value
             val target = if (state.hasGpsFix) {
@@ -191,7 +229,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 GeoPoint(NUKUS_LAT, NUKUS_LON)
             }
-            binding.osmMap.controller.animateTo(target, 15.0, 600L)
+            binding.osmMap.controller.animateTo(target, 15.5, 600L)
         }
     }
 
@@ -215,6 +253,15 @@ class MainActivity : AppCompatActivity() {
         binding.rvCameras.layoutManager = LinearLayoutManager(this)
         binding.rvCameras.adapter = cameraAdapter
 
+        binding.etSearchCamera.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                currentSearchQuery = s?.toString()?.trim().orEmpty()
+                submitFilteredCameras(repository.cameras.value)
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
         updateSettingsButtons()
 
         binding.btnDistanceSetting.setOnClickListener {
@@ -229,6 +276,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToleranceSetting.setOnClickListener {
             settings.speedToleranceKmh = if (settings.speedToleranceKmh == 5) 0 else 5
+            updateSettingsButtons()
+        }
+
+        binding.btnKeepScreenSetting.setOnClickListener {
+            settings.keepScreenOn = !settings.keepScreenOn
+            applyKeepScreenOn()
             updateSettingsButtons()
         }
 
@@ -265,8 +318,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     repository.cameras.collect { cameras ->
-                        cameraAdapter.submitList(cameras)
-                        binding.tvCameraListHeader.text = "Nukus kameralari (${cameras.size} ta)"
+                        submitFilteredCameras(cameras)
                         refreshMapMarkers(cameras)
                         RadarStateHolder.update { it.copy(cameraCount = cameras.size) }
                     }
@@ -275,7 +327,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun submitFilteredCameras(allCameras: List<RadarCamera>) {
+        val q = currentSearchQuery.lowercase(Locale.getDefault())
+        val filtered = if (q.isBlank()) {
+            allCameras
+        } else {
+            allCameras.filter { cam ->
+                cam.name.lowercase(Locale.getDefault()).contains(q) ||
+                    cam.type.labelUz.lowercase(Locale.getDefault()).contains(q) ||
+                    cam.type.shortBadge.lowercase(Locale.getDefault()).contains(q) ||
+                    cam.speedLimit.toString().contains(q)
+            }
+        }
+        cameraAdapter.submitList(filtered)
+        binding.tvCameraListHeader.text = if (q.isBlank()) {
+            "Nukus kameralari (${allCameras.size} ta)"
+        } else {
+            "Topildi: ${filtered.size} / ${allCameras.size} ta"
+        }
+    }
+
     private fun renderRadarUi(state: RadarUiState) {
+        val isNight = settings.isNightMode
+        val primaryTextColor = ContextCompat.getColor(
+            this,
+            if (isNight) R.color.text_primary else R.color.text_primary_light
+        )
+        val secondaryTextColor = ContextCompat.getColor(
+            this,
+            if (isNight) R.color.text_secondary else R.color.text_secondary_light
+        )
+
         val total = repository.cameras.value.size
         binding.tvHeaderStatus.text = if (state.isRunning) {
             "Faol • Nukus ($total ta kamera)"
@@ -287,7 +369,7 @@ class MainActivity : AppCompatActivity() {
 
         if (!state.isRunning) {
             binding.tvGpsBadge.text = "RADAR O'CHIQ"
-            binding.tvGpsBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            binding.tvGpsBadge.setTextColor(secondaryTextColor)
         } else if (state.hasGpsFix) {
             binding.tvGpsBadge.text = "GPS FAOL"
             binding.tvGpsBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
@@ -298,34 +380,49 @@ class MainActivity : AppCompatActivity() {
 
         val alert = state.activeAlert
         if (alert != null) {
+            val accentColor = ContextCompat.getColor(
+                this,
+                if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
+            )
             binding.tvAlertLimit.text = alert.camera.speedLimit.toString()
+            binding.tvAlertBadge.text = when (alert.stage) {
+                AlertStage.OVERSPEED -> "TEZLIK OSHDI! • ${alert.camera.type.shortBadge}"
+                AlertStage.NEAR -> "JUDA YAQIN • ${alert.camera.type.shortBadge}"
+                AlertStage.FAR -> "OLDINDA • ${alert.camera.type.shortBadge}"
+            }
+            binding.tvAlertBadge.setTextColor(accentColor)
             binding.tvAlertTitle.text = "${alert.camera.name} • ${alert.camera.type.labelUz}"
             binding.tvAlertDistance.text = if (alert.isOverspeed) {
                 "TEZLIKNI PASAYTIRING! Masofa: ${alert.distanceMeters} m"
             } else {
                 "Masofa: ${alert.distanceMeters} m • Cheklov: ${alert.camera.speedLimit} km/h"
             }
-            val colorRes = if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
-            binding.tvAlertDistance.setTextColor(ContextCompat.getColor(this, colorRes))
+            binding.tvAlertDistance.setTextColor(accentColor)
+            binding.pbAlertDistance.visibility = View.VISIBLE
+            binding.pbAlertDistance.progress = alert.progressPercent
+            binding.pbAlertDistance.progressTintList = ColorStateList.valueOf(accentColor)
             binding.tvSpeedKmh.setTextColor(
-                ContextCompat.getColor(this, if (alert.isOverspeed) R.color.accent_red else R.color.text_primary)
+                if (alert.isOverspeed) ContextCompat.getColor(this, R.color.accent_red) else primaryTextColor
             )
         } else {
             binding.tvAlertLimit.text = "60"
+            binding.tvAlertBadge.text = "XAVFSIZ"
+            binding.tvAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             binding.tvAlertTitle.text = "Yaqin orada kamera yo'q"
             binding.tvAlertDistance.text = "Nukus shahri bo'ylab xavfsiz harakat"
-            binding.tvAlertDistance.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            binding.tvSpeedKmh.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            binding.tvAlertDistance.setTextColor(secondaryTextColor)
+            binding.pbAlertDistance.visibility = View.GONE
+            binding.tvSpeedKmh.setTextColor(primaryTextColor)
         }
 
         if (state.isRunning) {
             binding.btnToggleRadar.text = getString(R.string.btn_stop_radar)
-            binding.btnToggleRadar.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            binding.btnToggleRadar.backgroundTintList = ColorStateList.valueOf(
                 ContextCompat.getColor(this, R.color.accent_red)
             )
         } else {
             binding.btnToggleRadar.text = getString(R.string.btn_start_radar)
-            binding.btnToggleRadar.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            binding.btnToggleRadar.backgroundTintList = ColorStateList.valueOf(
                 ContextCompat.getColor(this, R.color.accent_green)
             )
         }
@@ -341,7 +438,84 @@ class MainActivity : AppCompatActivity() {
             if (!lastMapCenterInitialized) {
                 binding.osmMap.controller.setCenter(GeoPoint(state.latitude, state.longitude))
                 lastMapCenterInitialized = true
+            } else if (settings.autoRotateMap && binding.viewMap.visibility == View.VISIBLE) {
+                if (state.hasBearing && state.speedKmh >= 8) {
+                    binding.osmMap.mapOrientation = -state.bearing
+                }
+                binding.osmMap.controller.animateTo(GeoPoint(state.latitude, state.longitude))
             }
+        }
+    }
+
+    private fun applyThemeMode() {
+        val isNight = settings.isNightMode
+        binding.btnThemeMode.text = if (isNight) "Tun" else "Kun"
+
+        val bg = ContextCompat.getColor(this, if (isNight) R.color.bg_dark else R.color.bg_light)
+        val surface = ContextCompat.getColor(this, if (isNight) R.color.surface_dark else R.color.surface_light)
+        val elevated = ContextCompat.getColor(
+            this,
+            if (isNight) R.color.surface_elevated else R.color.surface_light_elevated
+        )
+        val textPrim = ContextCompat.getColor(
+            this,
+            if (isNight) R.color.text_primary else R.color.text_primary_light
+        )
+        val textSec = ContextCompat.getColor(
+            this,
+            if (isNight) R.color.text_secondary else R.color.text_secondary_light
+        )
+
+        binding.rootContainer.setBackgroundColor(bg)
+        binding.headerBar.setBackgroundColor(surface)
+        binding.bottomNav.setBackgroundColor(surface)
+        binding.bottomNav.itemIconTintList = ColorStateList.valueOf(textPrim)
+        binding.bottomNav.itemTextColor = ColorStateList.valueOf(textPrim)
+
+        binding.tvAppTitle.setTextColor(textPrim)
+        binding.tvHeaderStatus.setTextColor(textSec)
+        binding.tvSpeedUnit.setTextColor(textSec)
+        binding.tvAlertTitle.setTextColor(textPrim)
+        binding.tvRadarHint.setTextColor(textSec)
+        binding.tvSettingsTitle.setTextColor(textPrim)
+        binding.tvCameraListHeader.setTextColor(textSec)
+
+        if (isNight) {
+            binding.cardSpeedometer.setBackgroundResource(R.drawable.bg_card_dark)
+            binding.cardAlert.setBackgroundResource(R.drawable.bg_card_dark)
+            binding.cardSettings.setBackgroundResource(R.drawable.bg_card_dark)
+            binding.etSearchCamera.setBackgroundResource(R.drawable.bg_card_dark)
+        } else {
+            binding.cardSpeedometer.setBackgroundColor(surface)
+            binding.cardAlert.setBackgroundColor(surface)
+            binding.cardSettings.setBackgroundColor(surface)
+            binding.etSearchCamera.setBackgroundColor(surface)
+        }
+
+        binding.etSearchCamera.setTextColor(textPrim)
+        binding.etSearchCamera.setHintTextColor(textSec)
+        binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(elevated)
+        binding.btnToggleOverlay.setTextColor(textPrim)
+        binding.btnThemeMode.setTextColor(textPrim)
+        binding.btnSoundMode.setTextColor(textPrim)
+        binding.btnDistanceSetting.setTextColor(textPrim)
+        binding.btnToleranceSetting.setTextColor(textPrim)
+        binding.btnKeepScreenSetting.setTextColor(textPrim)
+
+        window.statusBarColor = bg
+        window.navigationBarColor = surface
+
+        cameraAdapter.setNightMode(isNight)
+
+        binding.osmMap.overlayManager.tilesOverlay.setColorFilter(if (isNight) darkMapFilter else null)
+        binding.osmMap.invalidate()
+    }
+
+    private fun applyKeepScreenOn() {
+        if (settings.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -355,7 +529,7 @@ class MainActivity : AppCompatActivity() {
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 title = "${cam.name} (${cam.speedLimit} km/h)"
                 snippet = "${cam.type.labelUz} • ${if (cam.source == "user") "Shaxsiy" else "OSM"}"
-                icon = createSpeedSignDrawable(cam.speedLimit, cam.source == "user")
+                icon = createCameraMarkerDrawable(cam)
             }
             cameraMarkers.add(marker)
             binding.osmMap.overlays.add(marker)
@@ -381,14 +555,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 8)
         }
 
-        val speeds = arrayOf("30", "40", "50", "60", "70", "80")
+        val speeds = arrayOf("20", "30", "40", "50", "60", "70", "80", "100")
         val speedSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 speeds.map { "$it km/h" }
             )
-            setSelection(3) // 60 km/h default
+            setSelection(4) // 60 km/h default
         }
 
         val types = CameraType.entries.toTypedArray()
@@ -401,7 +575,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val nameInput = EditText(this).apply {
-            hint = "Nomi (ixtiyoriy, masalan: Beruniy ko'chasi)"
+            hint = "Nomi (ixtiyoriy, masalan: Beruniy chorrahasi)"
         }
 
         container.addView(speedSpinner)
@@ -410,7 +584,7 @@ class MainActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("Yangi kamera qo'shish")
-            .setMessage(String.format("Koordinata: %.5f, %.5f", lat, lon))
+            .setMessage(String.format(Locale.US, "Koordinata: %.5f, %.5f", lat, lon))
             .setView(container)
             .setPositiveButton("Saqlash") { _, _ ->
                 val speedVal = speeds[speedSpinner.selectedItemPosition].toInt()
@@ -430,33 +604,48 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun createSpeedSignDrawable(speedLimit: Int, isUserAdded: Boolean): BitmapDrawable {
-        val size = 64
+    private fun createCameraMarkerDrawable(camera: RadarCamera): BitmapDrawable {
+        val size = 66
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
+
+        val ringHex = when (camera.type) {
+            CameraType.SPEED -> "#F85149"
+            CameraType.RED_LIGHT, CameraType.LANE_CAM, CameraType.NO_STOP -> "#D29922"
+            CameraType.SCHOOL_ZONE -> "#2EA043"
+            CameraType.MOBILE_ZONE, CameraType.AVERAGE_ZONE -> "#1F6FEB"
+        }
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.FILL
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isUserAdded) Color.parseColor("#1F6FEB") else Color.parseColor("#F85149")
+            color = Color.parseColor(ringHex)
             style = Paint.Style.STROKE
             strokeWidth = 7f
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0D1117")
-            textSize = 24f
+            textSize = 23f
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
 
-        canvas.drawCircle(cx, cy, cx - 5f, fillPaint)
-        canvas.drawCircle(cx, cy, cx - 5f, borderPaint)
+        canvas.drawCircle(cx, cy, cx - 6f, fillPaint)
+        canvas.drawCircle(cx, cy, cx - 6f, borderPaint)
         val yPos = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText(speedLimit.toString(), cx, yPos, textPaint)
+        canvas.drawText(camera.speedLimit.toString(), cx, yPos, textPaint)
+
+        if (camera.source == "user") {
+            val userBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#1F6FEB")
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(size - 12f, 12f, 8f, userBadgePaint)
+        }
         return BitmapDrawable(resources, bmp)
     }
 
@@ -479,9 +668,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateRotateButtonLabel() {
+        binding.btnToggleRotate.text = if (settings.autoRotateMap) {
+            "Avto-kuzatuv: ON"
+        } else {
+            "Avto-kuzatuv: OFF"
+        }
+    }
+
     private fun updateSettingsButtons() {
         binding.btnDistanceSetting.text = "Masofa: ${settings.alertDistanceMeters} m"
         binding.btnToleranceSetting.text = "Chegara: +${settings.speedToleranceKmh} km/h"
+        binding.btnKeepScreenSetting.text = if (settings.keepScreenOn) "Ekran: Yoniq" else "Ekran: Oddiy"
     }
 
     private fun hasLocationPermission(): Boolean {

@@ -150,6 +150,7 @@ class RadarService : Service(), LocationListener {
                 hasGpsFix = true,
                 speedKmh = speedKmh,
                 bearing = bearing,
+                hasBearing = location.hasBearing(),
                 latitude = location.latitude,
                 longitude = location.longitude,
                 activeAlert = alert,

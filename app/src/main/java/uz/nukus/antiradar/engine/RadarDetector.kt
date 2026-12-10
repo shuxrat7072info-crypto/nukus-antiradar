@@ -4,7 +4,14 @@ import uz.nukus.antiradar.model.RadarCamera
 
 class RadarDetector {
 
-    private val alertedTimestamps = HashMap<String, Long>()
+    private enum class TrackedStage { NONE, FAR, NEAR }
+
+    private data class CameraTrack(
+        var stage: TrackedStage = TrackedStage.NONE,
+        var lastAlertMs: Long = 0L
+    )
+
+    private val tracks = HashMap<String, CameraTrack>()
     private var lastOverspeedBeepMs = 0L
 
     fun evaluate(
@@ -23,9 +30,14 @@ class RadarDetector {
 
         for (camera in cameras) {
             val dist = GeoUtils.distanceMeters(lat, lon, camera.lat, camera.lon)
-            if (dist > alertDistanceMeters) continue
+            if (dist > alertDistanceMeters) {
+                val track = tracks[camera.id]
+                if (track != null && dist > alertDistanceMeters + 120.0) {
+                    tracks.remove(camera.id)
+                }
+                continue
+            }
 
-            // Filter by direction when moving so cameras behind or on parallel streets don't trigger
             if (hasBearing && speedKmh >= 8 && dist > 60.0) {
                 val bearingToCam = GeoUtils.bearingDegrees(lat, lon, camera.lat, camera.lon)
                 val approachAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), bearingToCam)
@@ -44,35 +56,59 @@ class RadarDetector {
         }
 
         val target = bestCamera ?: return null
+        val distInt = bestDistance.toInt().coerceAtLeast(0)
         val isOverspeed = speedKmh > (target.speedLimit + toleranceKmh)
+        val isNear = distInt <= NEAR_THRESHOLD_METERS
 
-        val lastAlerted = alertedTimestamps[target.id] ?: 0L
-        val isNewApproach = (nowMs - lastAlerted) > CAMERA_COOLDOWN_MS
-        val isRepeatOverspeed = isOverspeed && (nowMs - lastOverspeedBeepMs) > OVERSPEED_REPEAT_MS
-
-        val shouldTriggerSound = isNewApproach || isRepeatOverspeed
-        if (isNewApproach) {
-            alertedTimestamps[target.id] = nowMs
+        val track = tracks.getOrPut(target.id) { CameraTrack() }
+        if ((nowMs - track.lastAlertMs) > CAMERA_COOLDOWN_MS) {
+            track.stage = TrackedStage.NONE
         }
-        if (isRepeatOverspeed) {
+
+        var shouldSound = false
+        if (track.stage == TrackedStage.NONE) {
+            track.stage = if (isNear) TrackedStage.NEAR else TrackedStage.FAR
+            track.lastAlertMs = nowMs
+            shouldSound = true
+        } else if (track.stage == TrackedStage.FAR && isNear) {
+            track.stage = TrackedStage.NEAR
+            track.lastAlertMs = nowMs
+            shouldSound = true
+        }
+
+        if (isOverspeed && (nowMs - lastOverspeedBeepMs) > OVERSPEED_REPEAT_MS) {
             lastOverspeedBeepMs = nowMs
+            shouldSound = true
         }
+
+        val stage = when {
+            isOverspeed -> AlertStage.OVERSPEED
+            isNear -> AlertStage.NEAR
+            else -> AlertStage.FAR
+        }
+
+        val progress = ((1.0 - (bestDistance / alertDistanceMeters.coerceAtLeast(1))) * 100.0)
+            .toInt()
+            .coerceIn(0, 100)
 
         return RadarAlert(
             camera = target,
-            distanceMeters = bestDistance.toInt(),
+            distanceMeters = distInt,
+            progressPercent = progress,
+            stage = stage,
             isOverspeed = isOverspeed,
-            shouldTriggerSound = shouldTriggerSound
+            shouldTriggerSound = shouldSound
         )
     }
 
     fun resetCooldowns() {
-        alertedTimestamps.clear()
+        tracks.clear()
         lastOverspeedBeepMs = 0L
     }
 
     companion object {
+        private const val NEAR_THRESHOLD_METERS = 220
         private const val CAMERA_COOLDOWN_MS = 45_000L
-        private const val OVERSPEED_REPEAT_MS = 6_000L
+        private const val OVERSPEED_REPEAT_MS = 5_000L
     }
 }

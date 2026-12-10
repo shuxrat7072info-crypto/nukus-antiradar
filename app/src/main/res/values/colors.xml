@@ -4,10 +4,18 @@
     <color name="surface_elevated">#21262D</color>
     <color name="text_primary">#F0F6FC</color>
     <color name="text_secondary">#8B949E</color>
+    <color name="divider_dark">#30363D</color>
+
+    <color name="bg_light">#F4F6F9</color>
+    <color name="surface_light">#FFFFFF</color>
+    <color name="surface_light_elevated">#E8EEF5</color>
+    <color name="text_primary_light">#111827</color>
+    <color name="text_secondary_light">#4B5563</color>
+    <color name="divider_light">#D1D5DB</color>
+
     <color name="accent_green">#2EA043</color>
     <color name="accent_blue">#1F6FEB</color>
     <color name="accent_amber">#D29922</color>
     <color name="accent_red">#F85149</color>
-    <color name="divider_dark">#30363D</color>
     <color name="ic_launcher_bg">#0D1117</color>
 </resources>
