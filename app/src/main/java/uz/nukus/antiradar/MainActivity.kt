@@ -30,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -87,6 +88,8 @@ class MainActivity : AppCompatActivity() {
     private var lastMarkerQueryLon = Double.NaN
     private var lastMarkerQueryZoom = -1.0
     private var currentSearchQuery = ""
+    private var selectedRegionLabel = "Nukus"
+    private var lastVisibleMarkerCount = 0
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -387,12 +390,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnUpdateOta.setOnClickListener {
+            val lang = settings.appLanguage
             binding.btnUpdateOta.isEnabled = false
-            binding.btnUpdateOta.text = "Yuklanmoqda..."
+            binding.btnUpdateOta.text = AppStrings.updateOta(lang, loading = true)
             lifecycleScope.launch {
                 val res = repository.syncFromRemote()
                 binding.btnUpdateOta.isEnabled = true
-                binding.btnUpdateOta.text = "Bazani yangilash (OTA)"
+                binding.btnUpdateOta.text = AppStrings.updateOta(settings.appLanguage, loading = false)
                 res.onSuccess { total ->
                     Toast.makeText(
                         this@MainActivity,
@@ -461,10 +465,11 @@ class MainActivity : AppCompatActivity() {
             }.take(250)
         }
         cameraAdapter.submitList(baseList)
+        val lang = settings.appLanguage
         binding.tvCameraListHeader.text = if (q.isBlank()) {
-            "Eng yaqin kameralar (${baseList.size} / ${allCameras.size} ta)"
+            AppStrings.nearestCamerasHeader(lang, baseList.size, allCameras.size)
         } else {
-            "Topildi: ${baseList.size} ta (jami ${allCameras.size})"
+            AppStrings.foundCamerasHeader(lang, baseList.size, allCameras.size)
         }
     }
 
@@ -610,8 +615,8 @@ class MainActivity : AppCompatActivity() {
         val lonWest = box?.lonWest ?: (cLon - 0.15)
         val lonEast = box?.lonEast ?: (cLon + 0.15)
         val hasBox = box != null && (latNorth - latSouth) > 0.0001
-        val latPad = if (hasBox) (latNorth - latSouth) * 0.25 else 0.15
-        val lonPad = if (hasBox) kotlin.math.abs(lonEast - lonWest) * 0.25 else 0.15
+        val latPad = if (hasBox) maxOf((latNorth - latSouth) * 0.25, 0.008) else 0.15
+        val lonPad = if (hasBox) maxOf(kotlin.math.abs(lonEast - lonWest) * 0.25, 0.008) else 0.15
 
         markerRefreshJob?.cancel()
         markerRefreshJob = lifecycleScope.launch {
@@ -648,7 +653,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 binding.osmMap.invalidate()
             }
-            binding.tvMapZoomHint.text = "Ko'rinmoqda: ${visible.size} ta • Uzoq bosing → qo'shish"
+            lastVisibleMarkerCount = visible.size
+            binding.tvMapZoomHint.text = AppStrings.mapZoomHint(settings.appLanguage, visible.size)
         }
     }
 
@@ -679,7 +685,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Hududni tanlang")
             .setItems(names) { _, idx ->
                 val (label, point) = regions[idx]
-                binding.btnPickRegion.text = "Hudud: ${label.substringBefore(" ")} ▾"
+                selectedRegionLabel = label.substringBefore(" ")
+                binding.btnPickRegion.text = AppStrings.regionBtn(settings.appLanguage, selectedRegionLabel)
                 binding.osmMap.mapOrientation = 0f
                 binding.osmMap.controller.animateTo(point, 13.0, 500L)
                 scheduleMapMarkerRefresh(force = true, delayMs = 480L)
@@ -756,6 +763,9 @@ class MainActivity : AppCompatActivity() {
 
         window.statusBarColor = bg
         window.navigationBarColor = surface
+        val insetsCtrl = WindowInsetsControllerCompat(window, window.decorView)
+        insetsCtrl.isAppearanceLightStatusBars = !isNight
+        insetsCtrl.isAppearanceLightNavigationBars = !isNight
 
         cameraAdapter.setNightMode(isNight)
 
@@ -824,8 +834,12 @@ class MainActivity : AppCompatActivity() {
         binding.etSearchCamera.hint = AppStrings.searchHint(lang)
         binding.btnHudMirror.text = AppStrings.btnHudMirror(lang, settings.hudMirrorMode)
         updateSoundButtonLabel()
+        updateRotateButtonLabel()
         updateSettingsButtons()
+        binding.btnPickRegion.text = AppStrings.regionBtn(lang, selectedRegionLabel)
+        binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, lastVisibleMarkerCount)
         cameraAdapter.setAppLanguage(lang)
+        submitFilteredCameras(repository.cameras.value)
         renderRadarUi(RadarStateHolder.state.value)
     }
 
@@ -968,20 +982,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateRotateButtonLabel() {
-        binding.btnToggleRotate.text = if (settings.autoRotateMap) {
-            "Avto-kuzatuv: ON"
-        } else {
-            "Avto-kuzatuv: OFF"
-        }
+        binding.btnToggleRotate.text = AppStrings.autoRotateBtn(settings.appLanguage, settings.autoRotateMap)
     }
 
     private fun updateSettingsButtons() {
         val lang = settings.appLanguage
-        binding.btnDistanceSetting.text = "Masofa: ${settings.alertDistanceMeters} m"
-        binding.btnToleranceSetting.text = "Chegara: +${settings.speedToleranceKmh} km/h"
-        binding.btnHighwayModeSetting.text = if (settings.highwayModeAuto) "Trassa: Avto (950m)" else "Trassa: Oddiy"
-        binding.btnAudioFocusSetting.text = if (settings.audioFocusEnabled) "Musiqa pasaytirish: ON" else "Musiqa pasaytirish: OFF"
-        binding.btnKeepScreenSetting.text = if (settings.keepScreenOn) "Ekran: Yoniq" else "Ekran: Oddiy"
+        binding.btnDistanceSetting.text = AppStrings.distanceSetting(lang, settings.alertDistanceMeters)
+        binding.btnToleranceSetting.text = AppStrings.toleranceSetting(lang, settings.speedToleranceKmh)
+        binding.btnHighwayModeSetting.text = AppStrings.highwaySetting(lang, settings.highwayModeAuto)
+        binding.btnAudioFocusSetting.text = AppStrings.audioFocusSetting(lang, settings.audioFocusEnabled)
+        binding.btnKeepScreenSetting.text = AppStrings.keepScreenSetting(lang, settings.keepScreenOn)
+        binding.btnExportCameras.text = AppStrings.exportJson(lang)
+        binding.btnUpdateOta.text = AppStrings.updateOta(lang, loading = false)
+        binding.btnResetCameras.text = AppStrings.resetDb(lang)
         binding.btnAppLangSetting.text = AppStrings.appLangDisplay(lang)
         binding.btnVoiceLangSetting.text = AppStrings.voiceLangDisplay(settings.voiceLanguage, lang)
     }

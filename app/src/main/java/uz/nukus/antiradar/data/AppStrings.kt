@@ -253,4 +253,95 @@ object AppStrings {
         AppLanguage.RU -> "Язык: Русский"
         AppLanguage.EN -> "Language: English"
     }
+
+    fun distanceSetting(l: AppLanguage, meters: Int) = when (l) {
+        AppLanguage.UZ -> "Masofa: $meters m"
+        AppLanguage.KAA -> "Aralıq: $meters m"
+        AppLanguage.RU -> "Дистанция: $meters м"
+        AppLanguage.EN -> "Distance: $meters m"
+    }
+
+    fun toleranceSetting(l: AppLanguage, kmh: Int) = when (l) {
+        AppLanguage.UZ -> "Chegara: +$kmh km/h"
+        AppLanguage.KAA -> "Sheklew: +$kmh km/h"
+        AppLanguage.RU -> "Порог: +$kmh км/ч"
+        AppLanguage.EN -> "Tolerance: +$kmh km/h"
+    }
+
+    fun highwaySetting(l: AppLanguage, auto: Boolean) = when (l) {
+        AppLanguage.UZ -> if (auto) "Trassa: Avto (950m)" else "Trassa: Oddiy"
+        AppLanguage.KAA -> if (auto) "Trassa: Avto (950m)" else "Trassa: Ápiwayı"
+        AppLanguage.RU -> if (auto) "Трасса: Авто (950м)" else "Трасса: Обычн."
+        AppLanguage.EN -> if (auto) "Highway: Auto (950m)" else "Highway: Normal"
+    }
+
+    fun audioFocusSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Musiqa pasaytirish: ON" else "Musiqa pasaytirish: OFF"
+        AppLanguage.KAA -> if (on) "Muzıkanı páseytiw: ON" else "Muzıkanı páseytiw: OFF"
+        AppLanguage.RU -> if (on) "Приглушать музыку: ВКЛ" else "Приглушать музыку: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Duck Music: ON" else "Duck Music: OFF"
+    }
+
+    fun keepScreenSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Ekran: Yoniq" else "Ekran: Oddiy"
+        AppLanguage.KAA -> if (on) "Ekran: Janıq" else "Ekran: Ápiwayı"
+        AppLanguage.RU -> if (on) "Экран: Не гаснет" else "Экран: Обычн."
+        AppLanguage.EN -> if (on) "Screen: Always On" else "Screen: Normal"
+    }
+
+    fun exportJson(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "JSON ulashish"
+        AppLanguage.KAA -> "JSON bólisiw"
+        AppLanguage.RU -> "Экспорт JSON"
+        AppLanguage.EN -> "Share JSON"
+    }
+
+    fun updateOta(l: AppLanguage, loading: Boolean = false) = when (l) {
+        AppLanguage.UZ -> if (loading) "Yuklanmoqda..." else "Bazani yangilash (OTA)"
+        AppLanguage.KAA -> if (loading) "Júklenbekte..." else "Bazanı jańalaw (OTA)"
+        AppLanguage.RU -> if (loading) "Загрузка..." else "Обновить базу (OTA)"
+        AppLanguage.EN -> if (loading) "Updating..." else "Update DB (OTA)"
+    }
+
+    fun resetDb(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Bazani tiklash"
+        AppLanguage.KAA -> "Bazanı tiklew"
+        AppLanguage.RU -> "Сбросить базу"
+        AppLanguage.EN -> "Reset DB"
+    }
+
+    fun nearestCamerasHeader(l: AppLanguage, shown: Int, total: Int) = when (l) {
+        AppLanguage.UZ -> "Eng yaqin kameralar ($shown / $total ta)"
+        AppLanguage.KAA -> "Eń jaqın kameralar ($shown / $total)"
+        AppLanguage.RU -> "Ближайшие камеры ($shown / $total)"
+        AppLanguage.EN -> "Nearest cameras ($shown / $total)"
+    }
+
+    fun foundCamerasHeader(l: AppLanguage, shown: Int, total: Int) = when (l) {
+        AppLanguage.UZ -> "Topildi: $shown ta (jami $total)"
+        AppLanguage.KAA -> "Tabıldı: $shown (bári $total)"
+        AppLanguage.RU -> "Найдено: $shown (всего $total)"
+        AppLanguage.EN -> "Found: $shown (total $total)"
+    }
+
+    fun autoRotateBtn(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Avto-kuzatuv: ON" else "Avto-kuzatuv: OFF"
+        AppLanguage.KAA -> if (on) "Avto-baqlaw: ON" else "Avto-baqlaw: OFF"
+        AppLanguage.RU -> if (on) "Авто-слежение: ВКЛ" else "Авто-слежение: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Auto-Follow: ON" else "Auto-Follow: OFF"
+    }
+
+    fun regionBtn(l: AppLanguage, regionName: String) = when (l) {
+        AppLanguage.UZ -> "Hudud: $regionName ▾"
+        AppLanguage.KAA -> "Aymaq: $regionName ▾"
+        AppLanguage.RU -> "Регион: $regionName ▾"
+        AppLanguage.EN -> "Region: $regionName ▾"
+    }
+
+    fun mapZoomHint(l: AppLanguage, count: Int) = when (l) {
+        AppLanguage.UZ -> "Ko'rinmoqda: $count ta • Uzoq bosing → qo'shish"
+        AppLanguage.KAA -> "Kórinbekte: $count • Uzaq basıń → qosıw"
+        AppLanguage.RU -> "Видно: $count • Долгое нажатие → добавить"
+        AppLanguage.EN -> "Visible: $count • Long press → add"
+    }
 }
