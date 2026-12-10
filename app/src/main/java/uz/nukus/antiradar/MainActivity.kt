@@ -28,6 +28,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -41,10 +43,12 @@ import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.TilesOverlay
 import uz.nukus.antiradar.data.AppLanguage
 import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
@@ -84,40 +88,6 @@ class MainActivity : AppCompatActivity() {
     private var lastMarkerQueryZoom = -1.0
     private var currentSearchQuery = ""
 
-    private val cartoDarkTileSource by lazy {
-        XYTileSource(
-            "CartoDark",
-            0,
-            19,
-            256,
-            ".png",
-            arrayOf(
-                "https://a.basemaps.cartocdn.com/dark_all/",
-                "https://b.basemaps.cartocdn.com/dark_all/",
-                "https://c.basemaps.cartocdn.com/dark_all/",
-                "https://d.basemaps.cartocdn.com/dark_all/"
-            ),
-            "© OpenStreetMap, © CARTO"
-        )
-    }
-
-    private val cartoVoyagerTileSource by lazy {
-        XYTileSource(
-            "CartoVoyager",
-            0,
-            19,
-            256,
-            ".png",
-            arrayOf(
-                "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
-            ),
-            "© OpenStreetMap, © CARTO"
-        )
-    }
-
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -152,7 +122,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         Configuration.getInstance().apply {
-            userAgentValue = packageName
+            userAgentValue = "UZAntiradar/1.3.2 (Android)"
             load(applicationContext, getSharedPreferences("osmdroid_prefs", MODE_PRIVATE))
             tileDownloadThreads = 4
             tileFileSystemThreads = 4
@@ -162,6 +132,25 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        val origHeaderTop = binding.headerBar.paddingTop
+        val origNavBottom = binding.bottomNav.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            binding.headerBar.setPadding(
+                binding.headerBar.paddingLeft,
+                origHeaderTop + bars.top,
+                binding.headerBar.paddingRight,
+                binding.headerBar.paddingBottom
+            )
+            binding.bottomNav.setPadding(
+                binding.bottomNav.paddingLeft,
+                binding.bottomNav.paddingTop,
+                binding.bottomNav.paddingRight,
+                origNavBottom + bars.bottom
+            )
+            insets
+        }
 
         repository = CameraRepository.getInstance(this)
         settings = RadarSettings(this)
@@ -266,8 +255,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupMap() {
-        binding.osmMap.setTileSource(if (settings.isNightMode) cartoDarkTileSource else cartoVoyagerTileSource)
+        binding.osmMap.setTileSource(TileSourceFactory.MAPNIK)
         binding.osmMap.setMultiTouchControls(true)
+        binding.osmMap.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
         binding.osmMap.isTilesScaledToDpi = true
         binding.osmMap.isFlingEnabled = true
         binding.osmMap.setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -769,8 +759,9 @@ class MainActivity : AppCompatActivity() {
 
         cameraAdapter.setNightMode(isNight)
 
-        binding.osmMap.setTileSource(if (isNight) cartoDarkTileSource else cartoVoyagerTileSource)
-        binding.osmMap.overlayManager.tilesOverlay.setColorFilter(null)
+        binding.osmMap.overlayManager.tilesOverlay.setColorFilter(
+            if (isNight) TilesOverlay.INVERT_COLORS else null
+        )
         if (binding.viewMap.visibility == View.VISIBLE) {
             binding.osmMap.invalidate()
         }
