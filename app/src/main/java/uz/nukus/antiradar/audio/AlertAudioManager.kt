@@ -123,7 +123,34 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    private fun resolveVoiceCode(appLang: AppLanguage, voiceLang: VoiceLanguage): String? {
+    fun speakNavigation(
+        text: String,
+        useAudioFocus: Boolean,
+        appLanguage: AppLanguage,
+        voiceLanguage: VoiceLanguage
+    ) {
+        if (!ttsReady || text.isBlank()) return
+        val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage) ?: return
+        if (useAudioFocus) {
+            requestDuckFocus()
+        }
+        if (chosenCode != activeVoiceCode) {
+            val locale = when (chosenCode) {
+                "uz" -> Locale("uz", "UZ")
+                "ru" -> Locale("ru", "RU")
+                else -> Locale.US
+            }
+            tts?.setLanguage(locale)
+            activeVoiceCode = chosenCode
+        }
+        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "nav_${System.currentTimeMillis()}")
+        if (useAudioFocus) {
+            mainHandler.removeCallbacks(releaseFocusRunnable)
+            mainHandler.postDelayed(releaseFocusRunnable, 4500L)
+        }
+    }
+
+    fun resolveVoiceCode(appLang: AppLanguage, voiceLang: VoiceLanguage): String? {
         val preferred = when (voiceLang) {
             VoiceLanguage.UZ -> "uz"
             VoiceLanguage.RU -> "ru"

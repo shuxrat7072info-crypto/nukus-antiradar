@@ -44,17 +44,20 @@ import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.cachemanager.CacheManager
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
 import uz.nukus.antiradar.data.AppLanguage
 import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
+import uz.nukus.antiradar.data.ThemeMode
 import uz.nukus.antiradar.data.VoiceLanguage
 import uz.nukus.antiradar.databinding.ActivityMainBinding
 import uz.nukus.antiradar.engine.AlertStage
@@ -63,6 +66,11 @@ import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.engine.RadarUiState
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
+import uz.nukus.antiradar.navigation.ActiveNavState
+import uz.nukus.antiradar.navigation.ActiveRouteHolder
+import uz.nukus.antiradar.navigation.PlaceResult
+import uz.nukus.antiradar.navigation.RouteEngine
+import uz.nukus.antiradar.navigation.SavedPlacesRepository
 import uz.nukus.antiradar.service.RadarService
 import uz.nukus.antiradar.ui.CameraAdapter
 import java.util.Locale
@@ -72,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var repository: CameraRepository
     private lateinit var settings: RadarSettings
+    private lateinit var savedPlaces: SavedPlacesRepository
     private lateinit var cameraAdapter: CameraAdapter
 
     private val activeMarkers = HashMap<String, Marker>()
@@ -81,6 +90,9 @@ class MainActivity : AppCompatActivity() {
     private var markerRefreshJob: Job? = null
 
     private var userMarker: Marker? = null
+    private var routePolyline: Polyline? = null
+    private var destinationMarker: Marker? = null
+    private var lastRenderedRouteRef: Any? = null
     private var lastMapCenterInitialized = false
     private var lastUserMarkerLat = 0.0
     private var lastUserMarkerLon = 0.0
@@ -157,6 +169,7 @@ class MainActivity : AppCompatActivity() {
 
         repository = CameraRepository.getInstance(this)
         settings = RadarSettings(this)
+        savedPlaces = SavedPlacesRepository(this)
 
         setupNavigation()
         setupRadarControls()
@@ -200,7 +213,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnAppLang.setOnClickListener { showAppLanguageDialog() }
 
         binding.btnThemeMode.setOnClickListener {
-            settings.isNightMode = !settings.isNightMode
+            settings.themeMode = when (settings.themeMode) {
+                ThemeMode.AUTO -> ThemeMode.NIGHT
+                ThemeMode.NIGHT -> ThemeMode.DAY
+                ThemeMode.DAY -> ThemeMode.AUTO
+            }
             applyThemeMode()
             renderRadarUi(RadarStateHolder.state.value)
         }
@@ -272,7 +289,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun longPressHelper(p: GeoPoint?): Boolean {
                 p ?: return false
-                showAddCameraDialog(p.latitude, p.longitude, -1.0)
+                showMapPointActionDialog(p)
                 return true
             }
         })
@@ -300,6 +317,35 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnPickRegion.setOnClickListener { showRegionPickerDialog() }
+        binding.btnSearchPlace.setOnClickListener { showPlaceSearchDialog(assignMode = null) }
+        binding.btnHomePlace.setOnClickListener {
+            val home = savedPlaces.getHome()
+            if (home != null) {
+                startNavigationTo(home)
+            } else {
+                showPlaceSearchDialog(assignMode = "HOME")
+            }
+        }
+        binding.btnWorkPlace.setOnClickListener {
+            val work = savedPlaces.getWork()
+            if (work != null) {
+                startNavigationTo(work)
+            } else {
+                showPlaceSearchDialog(assignMode = "WORK")
+            }
+        }
+        binding.btnStopRoute.setOnClickListener {
+            ActiveRouteHolder.clear()
+        }
+        binding.btnOpenYandex.setOnClickListener {
+            val route = ActiveRouteHolder.state.value.route
+            val lat = route?.destLat ?: binding.osmMap.mapCenter.latitude
+            val lon = route?.destLon ?: binding.osmMap.mapCenter.longitude
+            openInYandex(lat, lon)
+        }
+        binding.btnSaveOffline.setOnClickListener {
+            downloadVisibleAreaOffline()
+        }
 
         binding.fabCenterGps.setOnClickListener {
             val state = RadarStateHolder.state.value
@@ -441,6 +487,11 @@ class MainActivity : AppCompatActivity() {
                         RadarStateHolder.update { it.copy(cameraCount = cameras.size) }
                     }
                 }
+                launch {
+                    ActiveRouteHolder.state.collect { navState ->
+                        renderNavigationUi(navState)
+                    }
+                }
             }
         }
     }
@@ -474,7 +525,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderRadarUi(state: RadarUiState) {
-        val isNight = settings.isNightMode
+        val isNight = settings.isNightEffective()
         val primaryTextColor = ContextCompat.getColor(
             this,
             if (isNight) R.color.text_primary else R.color.text_primary_light
@@ -559,6 +610,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnToggleOverlay.text = AppStrings.btnOverlay(lang, state.isOverlayActive)
+
+        // Yandex-style Map HUD Speedometer & Radar Pill
+        binding.tvMapHudSpeed.text = state.speedKmh.toString()
+        if (alert != null) {
+            binding.tvMapHudLimit.visibility = View.VISIBLE
+            binding.tvMapHudLimit.text = alert.camera.speedLimit.toString()
+            val hudColor = ContextCompat.getColor(
+                this,
+                if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
+            )
+            binding.tvMapHudSpeed.setTextColor(hudColor)
+            binding.tvMapZoomHint.text = "${alert.distanceMeters} m • ${alert.camera.type.shortBadge}"
+            binding.tvMapZoomHint.setTextColor(hudColor)
+        } else {
+            binding.tvMapHudLimit.visibility = View.GONE
+            binding.tvMapHudSpeed.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, lastVisibleMarkerCount)
+            binding.tvMapZoomHint.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        }
 
         if (state.hasGpsFix && binding.viewMap.visibility == View.VISIBLE) {
             updateUserMapMarker(state.latitude, state.longitude)
@@ -654,7 +724,9 @@ class MainActivity : AppCompatActivity() {
                 binding.osmMap.invalidate()
             }
             lastVisibleMarkerCount = visible.size
-            binding.tvMapZoomHint.text = AppStrings.mapZoomHint(settings.appLanguage, visible.size)
+            if (RadarStateHolder.state.value.activeAlert == null) {
+                binding.tvMapZoomHint.text = AppStrings.mapZoomHint(settings.appLanguage, visible.size)
+            }
         }
     }
 
@@ -686,7 +758,7 @@ class MainActivity : AppCompatActivity() {
             .setItems(names) { _, idx ->
                 val (label, point) = regions[idx]
                 selectedRegionLabel = label.substringBefore(" ")
-                binding.btnPickRegion.text = AppStrings.regionBtn(settings.appLanguage, selectedRegionLabel)
+                binding.btnPickRegion.text = "$selectedRegionLabel ▾"
                 binding.osmMap.mapOrientation = 0f
                 binding.osmMap.controller.animateTo(point, 13.0, 500L)
                 scheduleMapMarkerRefresh(force = true, delayMs = 480L)
@@ -695,8 +767,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyThemeMode() {
-        val isNight = settings.isNightMode
-        binding.btnThemeMode.text = AppStrings.themeLabel(settings.appLanguage, isNight)
+        val isNight = settings.isNightEffective()
+        binding.btnThemeMode.text = AppStrings.themeModeLabel(settings.appLanguage, settings.themeMode)
 
         val bg = ContextCompat.getColor(this, if (isNight) R.color.bg_dark else R.color.bg_light)
         val surface = ContextCompat.getColor(this, if (isNight) R.color.surface_dark else R.color.surface_light)
@@ -824,7 +896,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyLanguage() {
         val lang = settings.appLanguage
         binding.btnAppLang.text = lang.shortCode
-        binding.btnThemeMode.text = AppStrings.themeLabel(lang, settings.isNightMode)
+        binding.btnThemeMode.text = AppStrings.themeModeLabel(lang, settings.themeMode)
         binding.bottomNav.menu.findItem(R.id.nav_radar).title = AppStrings.tabRadar(lang)
         binding.bottomNav.menu.findItem(R.id.nav_map).title = AppStrings.tabMap(lang)
         binding.bottomNav.menu.findItem(R.id.nav_cameras).title = AppStrings.tabCameras(lang)
@@ -833,14 +905,19 @@ class MainActivity : AppCompatActivity() {
         binding.tvSettingsTitle.text = AppStrings.settingsTitle(lang)
         binding.etSearchCamera.hint = AppStrings.searchHint(lang)
         binding.btnHudMirror.text = AppStrings.btnHudMirror(lang, settings.hudMirrorMode)
+        binding.btnSearchPlace.text = AppStrings.searchPlaceHint(lang)
+        binding.btnHomePlace.text = AppStrings.homeLabel(lang)
+        binding.btnWorkPlace.text = AppStrings.workLabel(lang)
+        binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(lang)
         updateSoundButtonLabel()
         updateRotateButtonLabel()
         updateSettingsButtons()
-        binding.btnPickRegion.text = AppStrings.regionBtn(lang, selectedRegionLabel)
+        binding.btnPickRegion.text = "$selectedRegionLabel ▾"
         binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, lastVisibleMarkerCount)
         cameraAdapter.setAppLanguage(lang)
         submitFilteredCameras(repository.cameras.value)
         renderRadarUi(RadarStateHolder.state.value)
+        renderNavigationUi(ActiveRouteHolder.state.value)
     }
 
     private fun updateUserMapMarker(lat: Double, lon: Double) {
@@ -997,6 +1074,308 @@ class MainActivity : AppCompatActivity() {
         binding.btnResetCameras.text = AppStrings.resetDb(lang)
         binding.btnAppLangSetting.text = AppStrings.appLangDisplay(lang)
         binding.btnVoiceLangSetting.text = AppStrings.voiceLangDisplay(settings.voiceLanguage, lang)
+    }
+
+    private fun renderNavigationUi(nav: ActiveNavState) {
+        val route = nav.route
+        if (route == null) {
+            binding.cardNavBanner.visibility = View.GONE
+            if (routePolyline != null) {
+                binding.osmMap.overlays.remove(routePolyline)
+                routePolyline = null
+            }
+            if (destinationMarker != null) {
+                binding.osmMap.overlays.remove(destinationMarker)
+                destinationMarker = null
+            }
+            if (lastRenderedRouteRef != null) {
+                lastRenderedRouteRef = null
+                binding.osmMap.invalidate()
+            }
+            return
+        }
+
+        binding.cardNavBanner.visibility = View.VISIBLE
+        val lang = settings.appLanguage
+        val step = route.steps.getOrNull(nav.currentStepIndex)
+        if (step != null) {
+            binding.tvNavArrow.text = AppStrings.turnArrow(step.maneuverType, step.modifier)
+            binding.tvNavInstruction.text = AppStrings.maneuverAction(step.maneuverType, step.modifier, lang.code)
+            binding.tvNavRoad.text = step.roadName.ifBlank { route.destinationName }
+        } else {
+            binding.tvNavArrow.text = "⬆"
+            binding.tvNavInstruction.text = route.destinationName
+            binding.tvNavRoad.text = ""
+        }
+        val distStr = if (nav.distanceToManeuverMeters >= 1000) {
+            String.format(Locale.US, "%.1f km", nav.distanceToManeuverMeters / 1000.0)
+        } else {
+            "${nav.distanceToManeuverMeters} m"
+        }
+        binding.tvNavStepDist.text = distStr
+
+        val remKm = String.format(Locale.US, "%.1f km", nav.remainingDistanceMeters / 1000.0)
+        val minUnit = when (lang) {
+            AppLanguage.RU -> "мин"
+            AppLanguage.EN -> "min"
+            else -> "daq"
+        }
+        binding.tvNavEta.text = "$remKm • ${nav.remainingMinutes} $minUnit • 📷 ${route.camerasOnRouteCount}"
+
+        if (lastRenderedRouteRef !== route) {
+            lastRenderedRouteRef = route
+            routePolyline?.let { binding.osmMap.overlays.remove(it) }
+            destinationMarker?.let { binding.osmMap.overlays.remove(it) }
+
+            val line = Polyline(binding.osmMap).apply {
+                outlinePaint.color = Color.parseColor("#1F6FEB")
+                outlinePaint.strokeWidth = 12f
+                setPoints(route.points)
+            }
+            routePolyline = line
+            binding.osmMap.overlays.add(0, line)
+
+            val dest = Marker(binding.osmMap).apply {
+                position = GeoPoint(route.destLat, route.destLon)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                title = route.destinationName
+            }
+            destinationMarker = dest
+            binding.osmMap.overlays.add(dest)
+            binding.osmMap.invalidate()
+        }
+    }
+
+    private fun showMapPointActionDialog(point: GeoPoint) {
+        val actions = arrayOf(
+            "🧭 Shu yerga marshrut tuzish",
+            "📷 Shu yerga kamera qo'shish",
+            "🏠 Uy sifatida saqlash",
+            "💼 Ish sifatida saqlash"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude))
+            .setItems(actions) { _, which ->
+                val place = PlaceResult(
+                    name = "Tanlangan nuqta",
+                    subtitle = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude),
+                    lat = point.latitude,
+                    lon = point.longitude
+                )
+                when (which) {
+                    0 -> startNavigationTo(place)
+                    1 -> showAddCameraDialog(point.latitude, point.longitude, -1.0)
+                    2 -> {
+                        savedPlaces.setHome(place.copy(name = AppStrings.homeLabel(settings.appLanguage)))
+                        Toast.makeText(this, "Uy manzili saqlandi", Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> {
+                        savedPlaces.setWork(place.copy(name = AppStrings.workLabel(settings.appLanguage)))
+                        Toast.makeText(this, "Ish manzili saqlandi", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showPlaceSearchDialog(assignMode: String?) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 8)
+        }
+        val queryInput = EditText(this).apply {
+            hint = when (assignMode) {
+                "HOME" -> "Uy manzilini qidiring (masalan: Nukus ...)"
+                "WORK" -> "Ish manzilini qidiring"
+                else -> "Manzil nomi (masalan: Nukus aeroport)"
+            }
+        }
+        val searchBtn = com.google.android.material.button.MaterialButton(this).apply {
+            text = "Qidirish"
+        }
+        val listView = android.widget.ListView(this)
+        container.addView(queryInput)
+        container.addView(searchBtn)
+        container.addView(
+            listView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                560
+            )
+        )
+
+        val currentItems = mutableListOf<PlaceResult>()
+        val adapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf())
+        listView.adapter = adapter
+
+        fun updateList(items: List<PlaceResult>) {
+            currentItems.clear()
+            currentItems.addAll(items)
+            adapter.clear()
+            adapter.addAll(items.map { "${it.name}\n${it.subtitle}" })
+            adapter.notifyDataSetChanged()
+        }
+
+        val initial = mutableListOf<PlaceResult>()
+        savedPlaces.getHome()?.let { initial.add(it.copy(name = "🏠 ${it.name}")) }
+        savedPlaces.getWork()?.let { initial.add(it.copy(name = "💼 ${it.name}")) }
+        initial.addAll(savedPlaces.getRecents())
+        updateList(initial)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(
+                when (assignMode) {
+                    "HOME" -> "Uy manzilini tanlang"
+                    "WORK" -> "Ish manzilini tanlang"
+                    else -> AppStrings.searchPlaceHint(settings.appLanguage)
+                }
+            )
+            .setView(container)
+            .setNegativeButton("Yopish", null)
+            .create()
+
+        searchBtn.setOnClickListener {
+            val q = queryInput.text.toString().trim()
+            if (q.isEmpty()) return@setOnClickListener
+            searchBtn.isEnabled = false
+            searchBtn.text = "..."
+            val state = RadarStateHolder.state.value
+            val biasLat = if (state.hasGpsFix) state.latitude else binding.osmMap.mapCenter.latitude
+            val biasLon = if (state.hasGpsFix) state.longitude else binding.osmMap.mapCenter.longitude
+            lifecycleScope.launch {
+                val res = RouteEngine.searchPlaces(q, biasLat, biasLon)
+                searchBtn.isEnabled = true
+                searchBtn.text = "Qidirish"
+                res.onSuccess { list ->
+                    if (list.isEmpty()) {
+                        Toast.makeText(this@MainActivity, "Joy topilmadi", Toast.LENGTH_SHORT).show()
+                    } else {
+                        updateList(list)
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Internet xatosi: ${err.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            val picked = currentItems.getOrNull(pos) ?: return@setOnItemClickListener
+            val clean = picked.copy(name = picked.name.removePrefix("🏠 ").removePrefix("💼 "))
+            when (assignMode) {
+                "HOME" -> {
+                    savedPlaces.setHome(clean)
+                    Toast.makeText(this, "Uy saqlandi: ${clean.name}", Toast.LENGTH_SHORT).show()
+                }
+                "WORK" -> {
+                    savedPlaces.setWork(clean)
+                    Toast.makeText(this, "Ish saqlandi: ${clean.name}", Toast.LENGTH_SHORT).show()
+                }
+                else -> startNavigationTo(clean)
+            }
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    private fun startNavigationTo(place: PlaceResult) {
+        savedPlaces.addRecent(place)
+        val state = RadarStateHolder.state.value
+        val fromLat = if (state.hasGpsFix) state.latitude else binding.osmMap.mapCenter.latitude
+        val fromLon = if (state.hasGpsFix) state.longitude else binding.osmMap.mapCenter.longitude
+
+        Toast.makeText(this, "Marshrut tuzilmoqda...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val res = RouteEngine.fetchDrivingRoute(
+                fromLat = fromLat,
+                fromLon = fromLon,
+                toLat = place.lat,
+                toLon = place.lon,
+                destName = place.name,
+                cameras = repository.cameras.value
+            )
+            res.onSuccess { route ->
+                val progress = RouteEngine.evaluateProgress(route, 0, fromLat, fromLon)
+                ActiveRouteHolder.update { progress }
+                binding.bottomNav.selectedItemId = R.id.nav_map
+                binding.osmMap.controller.animateTo(GeoPoint(fromLat, fromLon), 14.5, 500L)
+                if (!state.isRunning && hasLocationPermission()) {
+                    startRadarService()
+                }
+            }.onFailure { err ->
+                Toast.makeText(this@MainActivity, "Marshrut xatosi: ${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openInYandex(lat: Double, lon: Double) {
+        val yandexUri = Uri.parse("yandexnavi://build_route_on_map?lat_to=$lat&lon_to=$lon")
+        val yandexIntent = Intent(Intent.ACTION_VIEW, yandexUri)
+        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lon?q=$lat,$lon"))
+        runCatching {
+            if (yandexIntent.resolveActivity(packageManager) != null) {
+                startActivity(yandexIntent)
+            } else {
+                startActivity(geoIntent)
+            }
+        }.onFailure {
+            Toast.makeText(this, "Yandex Navigator topilmadi", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun downloadVisibleAreaOffline() {
+        val box = binding.osmMap.boundingBox
+        if (box == null) {
+            Toast.makeText(this, "Avval xaritani oching", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val minZoom = 12
+        val maxZoom = 15
+        val cacheManager = CacheManager(binding.osmMap)
+        val count = cacheManager.possibleTilesInArea(box, minZoom, maxZoom)
+        if (count > 800) {
+            Toast.makeText(
+                this,
+                "Hudud juda katta ($count ta kafel). Biroz yaqinlashtiring.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        binding.btnSaveOffline.isEnabled = false
+        binding.btnSaveOffline.text = "0%"
+        cacheManager.downloadAreaAsync(
+            this,
+            box,
+            minZoom,
+            maxZoom,
+            object : CacheManager.CacheManagerCallback {
+                override fun onTaskComplete() {
+                    runOnUiThread {
+                        binding.btnSaveOffline.isEnabled = true
+                        binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(settings.appLanguage)
+                        Toast.makeText(this@MainActivity, "Hudud oflayn saqlandi!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                override fun updateProgress(progress: Int, currentZoomLevel: Int, zoomMin: Int, zoomMax: Int) {
+                    runOnUiThread {
+                        val pct = if (count > 0) (progress * 100 / count).coerceIn(0, 100) else 0
+                        binding.btnSaveOffline.text = "$pct%"
+                    }
+                }
+
+                override fun downloadStarted() = Unit
+                override fun setPossibleTilesInArea(total: Int) = Unit
+
+                override fun onTaskFailed(errors: Int) {
+                    runOnUiThread {
+                        binding.btnSaveOffline.isEnabled = true
+                        binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(settings.appLanguage)
+                        Toast.makeText(this@MainActivity, "Oflayn yuklashda $errors xato", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
     }
 
     private fun hasLocationPermission(): Boolean {

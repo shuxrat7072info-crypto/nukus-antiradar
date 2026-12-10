@@ -16,16 +16,24 @@ import android.os.IBinder
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import uz.nukus.antiradar.MainActivity
 import uz.nukus.antiradar.R
 import uz.nukus.antiradar.audio.AlertAudioManager
 import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
+import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.model.CameraType
+import uz.nukus.antiradar.navigation.ActiveRouteHolder
+import uz.nukus.antiradar.navigation.RouteEngine
 import uz.nukus.antiradar.overlay.OverlayController
 import kotlin.math.roundToInt
 
@@ -37,12 +45,18 @@ class RadarService : Service(), LocationListener {
     private lateinit var audioManager: AlertAudioManager
     private lateinit var overlayController: OverlayController
     private val detector = RadarDetector()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var lastLocation: Location? = null
     private var tripDistanceMeters = 0.0
     private var maxSpeedKmh = 0
     private var speedSampleSum = 0L
     private var speedSampleCount = 0
+
+    private var lastNavStepSpoken = -1
+    private var lastNavPromptTier = 0
+    private var lastRerouteMs = 0L
+    private var isRerouting = false
 
     override fun onCreate() {
         super.onCreate()
@@ -159,7 +173,7 @@ class RadarService : Service(), LocationListener {
         if (speedKmh > maxSpeedKmh && speedKmh <= 260) {
             maxSpeedKmh = speedKmh
         }
-        if (speedKmh >= 4 && speedKmh <= 260) {
+        if (speedKmh in 4..260) {
             speedSampleSum += speedKmh
             speedSampleCount++
         }
@@ -187,6 +201,8 @@ class RadarService : Service(), LocationListener {
                 voiceLanguage = settings.voiceLanguage
             )
         }
+
+        evaluateActiveRoute(location.latitude, location.longitude)
 
         val highwayActive = settings.highwayModeAuto && speedKmh >= 70
 
@@ -220,6 +236,84 @@ class RadarService : Service(), LocationListener {
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIFICATION_ID, buildNotification(notifText))
+    }
+
+    private fun evaluateActiveRoute(lat: Double, lon: Double) {
+        val currentNav = ActiveRouteHolder.state.value
+        val route = currentNav.route ?: return
+
+        val progress = RouteEngine.evaluateProgress(route, currentNav.currentStepIndex, lat, lon)
+        ActiveRouteHolder.update { progress }
+
+        if (progress.arrived) {
+            if (settings.soundMode == SoundMode.VOICE_AND_BEEP) {
+                audioManager.speakNavigation(
+                    text = AppStrings.arrivedMessage(settings.appLanguage),
+                    useAudioFocus = settings.audioFocusEnabled,
+                    appLanguage = settings.appLanguage,
+                    voiceLanguage = settings.voiceLanguage
+                )
+            }
+            lastNavStepSpoken = -1
+            lastNavPromptTier = 0
+            ActiveRouteHolder.clear()
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (progress.needsReroute && !isRerouting && (now - lastRerouteMs) > 15_000L) {
+            isRerouting = true
+            lastRerouteMs = now
+            serviceScope.launch {
+                val res = RouteEngine.fetchDrivingRoute(
+                    fromLat = lat,
+                    fromLon = lon,
+                    toLat = route.destLat,
+                    toLon = route.destLon,
+                    destName = route.destinationName,
+                    cameras = repository.cameras.value
+                )
+                isRerouting = false
+                res.onSuccess { newRoute ->
+                    lastNavStepSpoken = -1
+                    lastNavPromptTier = 0
+                    ActiveRouteHolder.update {
+                        RouteEngine.evaluateProgress(newRoute, 0, lat, lon)
+                    }
+                }
+            }
+            return
+        }
+
+        if (settings.soundMode != SoundMode.VOICE_AND_BEEP) return
+        val step = route.steps.getOrNull(progress.currentStepIndex) ?: return
+        val dist = progress.distanceToManeuverMeters
+        val tier = when {
+            dist <= 75 -> 2
+            dist <= 260 -> 1
+            else -> 0
+        }
+        if (tier > 0 && (progress.currentStepIndex != lastNavStepSpoken || tier > lastNavPromptTier)) {
+            lastNavStepSpoken = progress.currentStepIndex
+            lastNavPromptTier = tier
+            val voiceCode = audioManager.resolveVoiceCode(settings.appLanguage, settings.voiceLanguage) ?: "uz"
+            val action = AppStrings.maneuverAction(step.maneuverType, step.modifier, voiceCode)
+            val speech = if (tier == 2) {
+                action
+            } else {
+                when (voiceCode) {
+                    "ru" -> "Через $dist метров $action"
+                    "en" -> "In $dist meters, $action"
+                    else -> "$dist metrdan keyin $action"
+                }
+            }
+            audioManager.speakNavigation(
+                text = speech,
+                useAudioFocus = settings.audioFocusEnabled,
+                appLanguage = settings.appLanguage,
+                voiceLanguage = settings.voiceLanguage
+            )
+        }
     }
 
     private fun quickAddCurrentLocation() {
@@ -292,6 +386,7 @@ class RadarService : Service(), LocationListener {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         runCatching { locationManager.removeUpdates(this) }
         overlayController.hide()
         audioManager.release()

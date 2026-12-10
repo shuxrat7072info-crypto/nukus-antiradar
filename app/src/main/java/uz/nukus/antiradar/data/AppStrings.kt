@@ -191,11 +191,122 @@ object AppStrings {
         AppLanguage.EN -> "Settings"
     }
 
-    fun themeLabel(l: AppLanguage, night: Boolean) = when (l) {
-        AppLanguage.UZ -> if (night) "Tun" else "Kun"
-        AppLanguage.KAA -> if (night) "Tún" else "Kún"
-        AppLanguage.RU -> if (night) "Ночь" else "День"
-        AppLanguage.EN -> if (night) "Night" else "Day"
+    fun themeModeLabel(l: AppLanguage, mode: ThemeMode) = when (l) {
+        AppLanguage.UZ -> when (mode) {
+            ThemeMode.AUTO -> "Avto"
+            ThemeMode.NIGHT -> "Tun"
+            ThemeMode.DAY -> "Kun"
+        }
+        AppLanguage.KAA -> when (mode) {
+            ThemeMode.AUTO -> "Avto"
+            ThemeMode.NIGHT -> "Tún"
+            ThemeMode.DAY -> "Kún"
+        }
+        AppLanguage.RU -> when (mode) {
+            ThemeMode.AUTO -> "Авто"
+            ThemeMode.NIGHT -> "Ночь"
+            ThemeMode.DAY -> "День"
+        }
+        AppLanguage.EN -> when (mode) {
+            ThemeMode.AUTO -> "Auto"
+            ThemeMode.NIGHT -> "Night"
+            ThemeMode.DAY -> "Day"
+        }
+    }
+
+    fun searchPlaceHint(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Qayerga?"
+        AppLanguage.KAA -> "Qayaqqa?"
+        AppLanguage.RU -> "Куда?"
+        AppLanguage.EN -> "Where to?"
+    }
+
+    fun homeLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Uy"
+        AppLanguage.KAA -> "Úy"
+        AppLanguage.RU -> "Дом"
+        AppLanguage.EN -> "Home"
+    }
+
+    fun workLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Ish"
+        AppLanguage.KAA -> "Jumıs"
+        AppLanguage.RU -> "Работа"
+        AppLanguage.EN -> "Work"
+    }
+
+    fun offlineSaveLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Oflayn"
+        AppLanguage.KAA -> "Oflayn"
+        AppLanguage.RU -> "Офлайн"
+        AppLanguage.EN -> "Offline"
+    }
+
+    fun arrivedMessage(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Manzilga yetib keldingiz"
+        AppLanguage.KAA -> "Mánzilge jetip keldińiz"
+        AppLanguage.RU -> "Вы прибыли в пункт назначения"
+        AppLanguage.EN -> "You have arrived at your destination"
+    }
+
+    fun turnArrow(type: String, modifier: String): String {
+        if (type == "arrive") return "🏁"
+        if (type == "roundabout" || type == "rotary") return "↻"
+        return when {
+            modifier.contains("uturn") -> "↶"
+            modifier.contains("sharp left") -> "↙"
+            modifier.contains("slight left") -> "↖"
+            modifier.contains("left") -> "⬅"
+            modifier.contains("sharp right") -> "↘"
+            modifier.contains("slight right") -> "↗"
+            modifier.contains("right") -> "➡"
+            else -> "⬆"
+        }
+    }
+
+    fun maneuverAction(type: String, modifier: String, langCode: String): String {
+        if (type == "arrive") {
+            return when (langCode) {
+                "ru" -> "Вы прибыли"
+                "en" -> "Arrive at destination"
+                "kaa" -> "Mánzilge jetesiz"
+                else -> "Manzilga yetasiz"
+            }
+        }
+        if (type == "roundabout" || type == "rotary") {
+            return when (langCode) {
+                "ru" -> "Круговое движение"
+                "en" -> "Enter roundabout"
+                "kaa" -> "Aylanba jol"
+                else -> "Aylanma yo'l"
+            }
+        }
+        return when {
+            modifier.contains("uturn") -> when (langCode) {
+                "ru" -> "Разворот"
+                "en" -> "Make a U-turn"
+                "kaa" -> "Kerige burılıń"
+                else -> "Orqaga qayriling"
+            }
+            modifier.contains("left") -> when (langCode) {
+                "ru" -> "Поверните налево"
+                "en" -> "Turn left"
+                "kaa" -> "Shepke burılıń"
+                else -> "Chapga buriling"
+            }
+            modifier.contains("right") -> when (langCode) {
+                "ru" -> "Поверните направо"
+                "en" -> "Turn right"
+                "kaa" -> "Ońǵa burılıń"
+                else -> "O'ngga buriling"
+            }
+            else -> when (langCode) {
+                "ru" -> "Двигайтесь прямо"
+                "en" -> "Continue straight"
+                "kaa" -> "Tuwrı júriń"
+                else -> "To'g'riga yuring"
+            }
+        }
     }
 
     fun soundModeLabel(l: AppLanguage, mode: SoundMode) = when (l) {
