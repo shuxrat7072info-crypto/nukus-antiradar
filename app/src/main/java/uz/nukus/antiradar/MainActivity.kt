@@ -7,8 +7,6 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
@@ -34,13 +32,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
@@ -68,25 +69,53 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settings: RadarSettings
     private lateinit var cameraAdapter: CameraAdapter
 
-    private val cameraMarkers = mutableListOf<Marker>()
+    private val activeMarkers = HashMap<String, Marker>()
     private val markerIconCache = HashMap<String, BitmapDrawable>()
     private val mapRefreshHandler = Handler(Looper.getMainLooper())
-    private val mapRefreshRunnable = Runnable { refreshVisibleMapMarkers() }
+    private val mapRefreshRunnable = Runnable { refreshVisibleMapMarkers(force = false) }
+    private var markerRefreshJob: Job? = null
 
     private var userMarker: Marker? = null
     private var lastMapCenterInitialized = false
+    private var lastUserMarkerLat = 0.0
+    private var lastUserMarkerLon = 0.0
+    private var lastMarkerQueryLat = Double.NaN
+    private var lastMarkerQueryLon = Double.NaN
+    private var lastMarkerQueryZoom = -1.0
     private var currentSearchQuery = ""
 
-    private val darkMapFilter: ColorMatrixColorFilter by lazy {
-        val invertMatrix = ColorMatrix(
-            floatArrayOf(
-                -1f, 0f, 0f, 0f, 255f,
-                0f, -1f, 0f, 0f, 255f,
-                0f, 0f, -1f, 0f, 255f,
-                0f, 0f, 0f, 1f, 0f
-            )
+    private val cartoDarkTileSource by lazy {
+        XYTileSource(
+            "CartoDark",
+            0,
+            19,
+            256,
+            ".png",
+            arrayOf(
+                "https://a.basemaps.cartocdn.com/dark_all/",
+                "https://b.basemaps.cartocdn.com/dark_all/",
+                "https://c.basemaps.cartocdn.com/dark_all/",
+                "https://d.basemaps.cartocdn.com/dark_all/"
+            ),
+            "© OpenStreetMap, © CARTO"
         )
-        ColorMatrixColorFilter(invertMatrix)
+    }
+
+    private val cartoVoyagerTileSource by lazy {
+        XYTileSource(
+            "CartoVoyager",
+            0,
+            19,
+            256,
+            ".png",
+            arrayOf(
+                "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
+                "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
+                "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
+                "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
+            ),
+            "© OpenStreetMap, © CARTO"
+        )
     }
 
     private val permissionLauncher = registerForActivityResult(
@@ -122,11 +151,14 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        Configuration.getInstance().userAgentValue = packageName
-        Configuration.getInstance().load(
-            applicationContext,
-            getSharedPreferences("osmdroid_prefs", MODE_PRIVATE)
-        )
+        Configuration.getInstance().apply {
+            userAgentValue = packageName
+            load(applicationContext, getSharedPreferences("osmdroid_prefs", MODE_PRIVATE))
+            tileDownloadThreads = 4
+            tileFileSystemThreads = 4
+            tileFileSystemCacheMaxBytes = 250L * 1024L * 1024L
+            tileDownloadMaxQueueSize = 40
+        }
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -147,12 +179,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupNavigation() {
         binding.bottomNav.setOnItemSelectedListener { item ->
+            val showMap = item.itemId == R.id.nav_map
             binding.viewRadar.visibility = if (item.itemId == R.id.nav_radar) View.VISIBLE else View.GONE
-            binding.viewMap.visibility = if (item.itemId == R.id.nav_map) View.VISIBLE else View.GONE
+            binding.viewMap.visibility = if (showMap) View.VISIBLE else View.GONE
             binding.viewCameras.visibility = if (item.itemId == R.id.nav_cameras) View.VISIBLE else View.GONE
-            if (item.itemId == R.id.nav_map) {
+            if (showMap) {
                 binding.osmMap.onResume()
-                scheduleMapMarkerRefresh()
+                scheduleMapMarkerRefresh(force = true, delayMs = 80L)
+            } else {
+                binding.osmMap.onPause()
             }
             true
         }
@@ -231,8 +266,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupMap() {
-        binding.osmMap.setTileSource(TileSourceFactory.MAPNIK)
+        binding.osmMap.setTileSource(if (settings.isNightMode) cartoDarkTileSource else cartoVoyagerTileSource)
         binding.osmMap.setMultiTouchControls(true)
+        binding.osmMap.isTilesScaledToDpi = true
+        binding.osmMap.isFlingEnabled = true
+        binding.osmMap.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         binding.osmMap.controller.setZoom(13.5)
         binding.osmMap.controller.setCenter(GeoPoint(NUKUS_LAT, NUKUS_LON))
 
@@ -278,7 +316,7 @@ class MainActivity : AppCompatActivity() {
                 GeoPoint(NUKUS_LAT, NUKUS_LON)
             }
             binding.osmMap.controller.animateTo(target, 15.0, 500L)
-            scheduleMapMarkerRefresh()
+            scheduleMapMarkerRefresh(force = true, delayMs = 480L)
         }
     }
 
@@ -287,7 +325,7 @@ class MainActivity : AppCompatActivity() {
             onCameraClick = { camera ->
                 binding.bottomNav.selectedItemId = R.id.nav_map
                 binding.osmMap.controller.animateTo(GeoPoint(camera.lat, camera.lon), 16.0, 500L)
-                scheduleMapMarkerRefresh()
+                scheduleMapMarkerRefresh(force = true, delayMs = 480L)
             },
             onDeleteClick = { camera ->
                 AlertDialog.Builder(this)
@@ -405,7 +443,7 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     repository.cameras.collect { cameras ->
                         submitFilteredCameras(cameras)
-                        scheduleMapMarkerRefresh()
+                        scheduleMapMarkerRefresh(force = true, delayMs = 80L)
                         RadarStateHolder.update { it.copy(cameraCount = cameras.size) }
                     }
                 }
@@ -527,27 +565,35 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToggleOverlay.text = AppStrings.btnOverlay(lang, state.isOverlayActive)
 
-        if (state.hasGpsFix) {
+        if (state.hasGpsFix && binding.viewMap.visibility == View.VISIBLE) {
             updateUserMapMarker(state.latitude, state.longitude)
             if (!lastMapCenterInitialized) {
                 binding.osmMap.controller.setCenter(GeoPoint(state.latitude, state.longitude))
                 lastMapCenterInitialized = true
-                scheduleMapMarkerRefresh()
-            } else if (settings.autoRotateMap && binding.viewMap.visibility == View.VISIBLE) {
+                scheduleMapMarkerRefresh(force = true, delayMs = 80L)
+            } else if (settings.autoRotateMap) {
                 if (state.hasBearing && state.speedKmh >= 8) {
-                    binding.osmMap.mapOrientation = -state.bearing
+                    val targetRot = -state.bearing
+                    if (kotlin.math.abs(binding.osmMap.mapOrientation - targetRot) >= 4f) {
+                        binding.osmMap.mapOrientation = targetRot
+                    }
                 }
-                binding.osmMap.controller.animateTo(GeoPoint(state.latitude, state.longitude))
+                binding.osmMap.controller.setCenter(GeoPoint(state.latitude, state.longitude))
             }
         }
     }
 
-    private fun scheduleMapMarkerRefresh() {
+    private fun scheduleMapMarkerRefresh(force: Boolean = false, delayMs: Long = 280L) {
+        if (binding.viewMap.visibility != View.VISIBLE && !force) return
         mapRefreshHandler.removeCallbacks(mapRefreshRunnable)
-        mapRefreshHandler.postDelayed(mapRefreshRunnable, 220L)
+        if (force) {
+            lastMarkerQueryLat = Double.NaN
+        }
+        mapRefreshHandler.postDelayed(mapRefreshRunnable, delayMs)
     }
 
-    private fun refreshVisibleMapMarkers() {
+    private fun refreshVisibleMapMarkers(force: Boolean = false) {
+        if (binding.viewMap.visibility != View.VISIBLE) return
         val cameras = repository.cameras.value
         if (cameras.isEmpty()) return
 
@@ -555,36 +601,65 @@ class MainActivity : AppCompatActivity() {
         val center = binding.osmMap.mapCenter
         val cLat = center.latitude
         val cLon = center.longitude
+        val zoom = binding.osmMap.zoomLevelDouble
 
-        val visible = if (box != null && (box.latNorth - box.latSouth) > 0.0001) {
-            val latPad = (box.latNorth - box.latSouth) * 0.2
-            val lonPad = kotlin.math.abs(box.lonEast - box.lonWest) * 0.2
-            cameras.filter { cam ->
-                cam.lat in (box.latSouth - latPad)..(box.latNorth + latPad) &&
-                    cam.lon in (box.lonWest - lonPad)..(box.lonEast + lonPad)
+        if (!force && !lastMarkerQueryLat.isNaN()) {
+            val dLat = kotlin.math.abs(cLat - lastMarkerQueryLat)
+            val dLon = kotlin.math.abs(cLon - lastMarkerQueryLon)
+            val dZoom = kotlin.math.abs(zoom - lastMarkerQueryZoom)
+            if (dLat < 0.01 && dLon < 0.01 && dZoom < 0.7) {
+                return
             }
-        } else {
-            cameras
         }
-            .sortedBy { GeoUtils.distanceMeters(cLat, cLon, it.lat, it.lon) }
-            .take(140)
+        lastMarkerQueryLat = cLat
+        lastMarkerQueryLon = cLon
+        lastMarkerQueryZoom = zoom
 
-        cameraMarkers.forEach { binding.osmMap.overlays.remove(it) }
-        cameraMarkers.clear()
+        val latSouth = box?.latSouth ?: (cLat - 0.15)
+        val latNorth = box?.latNorth ?: (cLat + 0.15)
+        val lonWest = box?.lonWest ?: (cLon - 0.15)
+        val lonEast = box?.lonEast ?: (cLon + 0.15)
+        val hasBox = box != null && (latNorth - latSouth) > 0.0001
+        val latPad = if (hasBox) (latNorth - latSouth) * 0.25 else 0.15
+        val lonPad = if (hasBox) kotlin.math.abs(lonEast - lonWest) * 0.25 else 0.15
 
-        visible.forEach { cam ->
-            val marker = Marker(binding.osmMap).apply {
-                position = GeoPoint(cam.lat, cam.lon)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                title = "${cam.name} (${cam.speedLimit} km/h)"
-                snippet = "${cam.type.labelUz} • ${if (cam.source == "user") "Shaxsiy" else cam.source.uppercase()}"
-                icon = getCachedMarkerDrawable(cam)
+        markerRefreshJob?.cancel()
+        markerRefreshJob = lifecycleScope.launch {
+            val visible = withContext(Dispatchers.Default) {
+                cameras.filter { cam ->
+                    cam.lat in (latSouth - latPad)..(latNorth + latPad) &&
+                        cam.lon in (lonWest - lonPad)..(lonEast + lonPad)
+                }.sortedBy { cam ->
+                    val dLat = cam.lat - cLat
+                    val dLon = cam.lon - cLon
+                    dLat * dLat + dLon * dLon
+                }.take(85)
             }
-            cameraMarkers.add(marker)
-            binding.osmMap.overlays.add(marker)
+
+            val targetIds = visible.map { it.id }.toHashSet()
+            val toRemove = activeMarkers.keys.filter { it !in targetIds }
+            if (toRemove.isNotEmpty() || visible.any { it.id !in activeMarkers }) {
+                toRemove.forEach { id ->
+                    activeMarkers.remove(id)?.let { binding.osmMap.overlays.remove(it) }
+                }
+                val lang = settings.appLanguage
+                visible.forEach { cam ->
+                    if (cam.id !in activeMarkers) {
+                        val marker = Marker(binding.osmMap).apply {
+                            position = GeoPoint(cam.lat, cam.lon)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            title = "${cam.name} (${cam.speedLimit} km/h)"
+                            snippet = "${AppStrings.cameraLabel(cam.type, lang)} • ${if (cam.source == "user") "Shaxsiy" else cam.source.uppercase()}"
+                            icon = getCachedMarkerDrawable(cam)
+                        }
+                        activeMarkers[cam.id] = marker
+                        binding.osmMap.overlays.add(marker)
+                    }
+                }
+                binding.osmMap.invalidate()
+            }
+            binding.tvMapZoomHint.text = "Ko'rinmoqda: ${visible.size} ta • Uzoq bosing → qo'shish"
         }
-        binding.tvMapZoomHint.text = "Ko'rinmoqda: ${visible.size} ta • Uzoq bosing → qo'shish"
-        binding.osmMap.invalidate()
     }
 
     private fun getCachedMarkerDrawable(camera: RadarCamera): BitmapDrawable {
@@ -617,7 +692,7 @@ class MainActivity : AppCompatActivity() {
                 binding.btnPickRegion.text = "Hudud: ${label.substringBefore(" ")} ▾"
                 binding.osmMap.mapOrientation = 0f
                 binding.osmMap.controller.animateTo(point, 13.0, 500L)
-                scheduleMapMarkerRefresh()
+                scheduleMapMarkerRefresh(force = true, delayMs = 480L)
             }
             .show()
     }
@@ -694,8 +769,11 @@ class MainActivity : AppCompatActivity() {
 
         cameraAdapter.setNightMode(isNight)
 
-        binding.osmMap.overlayManager.tilesOverlay.setColorFilter(if (isNight) darkMapFilter else null)
-        binding.osmMap.invalidate()
+        binding.osmMap.setTileSource(if (isNight) cartoDarkTileSource else cartoVoyagerTileSource)
+        binding.osmMap.overlayManager.tilesOverlay.setColorFilter(null)
+        if (binding.viewMap.visibility == View.VISIBLE) {
+            binding.osmMap.invalidate()
+        }
     }
 
     private fun applyKeepScreenOn() {
@@ -761,6 +839,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateUserMapMarker(lat: Double, lon: Double) {
+        if (kotlin.math.abs(lat - lastUserMarkerLat) < 0.00003 &&
+            kotlin.math.abs(lon - lastUserMarkerLon) < 0.00003 &&
+            userMarker != null
+        ) {
+            return
+        }
+        lastUserMarkerLat = lat
+        lastUserMarkerLon = lon
         val marker = userMarker ?: Marker(binding.osmMap).apply {
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             title = "Sizning joylashuvingiz"
@@ -769,7 +855,9 @@ class MainActivity : AppCompatActivity() {
             binding.osmMap.overlays.add(this)
         }
         marker.position = GeoPoint(lat, lon)
-        binding.osmMap.invalidate()
+        if (binding.viewMap.visibility == View.VISIBLE) {
+            binding.osmMap.invalidate()
+        }
     }
 
     private fun showAddCameraDialog(lat: Double, lon: Double, bearing: Double) {
@@ -829,7 +917,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createCameraMarkerDrawable(camera: RadarCamera): BitmapDrawable {
-        val size = 66
+        val size = 54
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
@@ -849,17 +937,17 @@ class MainActivity : AppCompatActivity() {
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor(ringHex)
             style = Paint.Style.STROKE
-            strokeWidth = 7f
+            strokeWidth = 6f
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0D1117")
-            textSize = 23f
+            textSize = 19f
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
 
-        canvas.drawCircle(cx, cy, cx - 6f, fillPaint)
-        canvas.drawCircle(cx, cy, cx - 6f, borderPaint)
+        canvas.drawCircle(cx, cy, cx - 5f, fillPaint)
+        canvas.drawCircle(cx, cy, cx - 5f, borderPaint)
         val yPos = cy - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(camera.speedLimit.toString(), cx, yPos, textPaint)
 
@@ -868,7 +956,7 @@ class MainActivity : AppCompatActivity() {
                 color = Color.parseColor("#1F6FEB")
                 style = Paint.Style.FILL
             }
-            canvas.drawCircle(size - 12f, 12f, 8f, userBadgePaint)
+            canvas.drawCircle(size - 10f, 10f, 7f, userBadgePaint)
         }
         return BitmapDrawable(resources, bmp)
     }
