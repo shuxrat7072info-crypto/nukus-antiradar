@@ -72,12 +72,74 @@ object RouteEngine {
                 val trimmed = query.trim()
                 if (trimmed.isEmpty()) return@runCatching emptyList()
 
-                val photon = runCatching { searchPhoton(trimmed, biasLat, biasLon) }.getOrNull()
-                if (!photon.isNullOrEmpty()) return@runCatching photon
+                val variants = buildQueryVariants(trimmed)
+                val collected = ArrayList<PlaceResult>()
 
-                searchNominatim(trimmed)
+                for (v in variants) {
+                    runCatching { searchPhoton(v, biasLat, biasLon) }.getOrNull()?.let {
+                        collected.addAll(it)
+                    }
+                    if (collected.size < 6) {
+                        runCatching { searchNominatim(v, biasLat, biasLon) }.getOrNull()?.let {
+                            collected.addAll(it)
+                        }
+                    }
+                    if (collected.size >= 10) break
+                }
+
+                // Deduplicate within ~80m and rank closest to user's area first
+                val unique = ArrayList<PlaceResult>()
+                for (item in collected) {
+                    val dup = unique.any {
+                        GeoUtils.distanceMeters(it.lat, it.lon, item.lat, item.lon) < 80.0 &&
+                            it.name.equals(item.name, ignoreCase = true)
+                    }
+                    if (!dup) unique.add(item)
+                }
+
+                unique.sortedBy { GeoUtils.distanceMeters(biasLat, biasLon, it.lat, it.lon) }
+                    .take(12)
             }
         }
+
+    private fun buildQueryVariants(raw: String): List<String> {
+        val list = linkedSetOf(raw)
+        val normalized = normalizeLatin(raw)
+        list.add(normalized)
+        // If Latin input, also add Cyrillic approximation for OSM Russian/Karakalpak Cyrillic POIs
+        if (raw.any { it in 'a'..'z' || it in 'A'..'Z' }) {
+            list.add(latinToCyrillic(normalized))
+        }
+        return list.toList()
+    }
+
+    private fun normalizeLatin(input: String): String {
+        return input
+            .replace("o'", "o").replace("O'", "O")
+            .replace("g'", "g").replace("G'", "G")
+            .replace("'", "").replace("‘", "").replace("’", "").replace("`", "").replace("ʻ", "")
+            .replace('ó', 'o').replace('Ó', 'O')
+            .replace('ú', 'u').replace('Ú', 'U')
+            .replace('á', 'a').replace('Á', 'A')
+            .replace('ǵ', 'g').replace('Ǵ', 'G')
+            .replace('ń', 'n').replace('Ń', 'N')
+            .replace('ı', 'i').replace('İ', 'I')
+            .replace('ş', 's').replace('Ş', 'S')
+    }
+
+    private fun latinToCyrillic(s: String): String {
+        var res = s.lowercase()
+        val digraphs = listOf("sh" to "ш", "ch" to "ч", "yo" to "ё", "yu" to "ю", "ya" to "я", "ng" to "нг")
+        for ((a, b) in digraphs) res = res.replace(a, b)
+        val map = mapOf(
+            'a' to 'а', 'b' to 'б', 'v' to 'в', 'g' to 'г', 'd' to 'д', 'e' to 'е',
+            'j' to 'ж', 'z' to 'з', 'i' to 'и', 'y' to 'й', 'k' to 'к', 'q' to 'қ',
+            'l' to 'л', 'm' to 'м', 'n' to 'н', 'o' to 'о', 'p' to 'п', 'r' to 'р',
+            's' to 'с', 't' to 'т', 'u' to 'у', 'f' to 'ф', 'x' to 'х', 'h' to 'ҳ',
+            'c' to 'ц', 'w' to 'в'
+        )
+        return res.map { map[it] ?: it }.joinToString("")
+    }
 
     private fun searchPhoton(query: String, biasLat: Double, biasLon: Double): List<PlaceResult> {
         val enc = URLEncoder.encode(query, "UTF-8")
@@ -111,9 +173,15 @@ object RouteEngine {
         return results
     }
 
-    private fun searchNominatim(query: String): List<PlaceResult> {
+    private fun searchNominatim(query: String, biasLat: Double, biasLon: Double): List<PlaceResult> {
         val enc = URLEncoder.encode(query, "UTF-8")
-        val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=uz&limit=8&q=$enc"
+        val left = biasLon - 0.8
+        val right = biasLon + 0.8
+        val top = biasLat + 0.8
+        val bottom = biasLat - 0.8
+        val url =
+            "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=uz&limit=8" +
+                "&viewbox=$left,$top,$right,$bottom&accept-language=uz,kaa,ru&q=$enc"
         val body = httpGet(url)
         val arr = org.json.JSONArray(body)
         val results = ArrayList<PlaceResult>()

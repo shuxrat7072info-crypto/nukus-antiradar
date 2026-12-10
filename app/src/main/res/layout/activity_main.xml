@@ -418,27 +418,12 @@
                         android:id="@+id/btnWorkPlace"
                         android:layout_width="wrap_content"
                         android:layout_height="38dp"
-                        android:layout_marginEnd="4dp"
                         android:backgroundTint="@color/surface_dark"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:minWidth="46dp"
                         android:paddingHorizontal="10dp"
                         android:text="Ish"
-                        android:textColor="@color/text_primary"
-                        android:textSize="11sp"
-                        app:cornerRadius="19dp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnPickRegion"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:backgroundTint="@color/surface_dark"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="60dp"
-                        android:paddingHorizontal="10dp"
-                        android:text="Nukus ▾"
                         android:textColor="@color/text_primary"
                         android:textSize="11sp"
                         app:cornerRadius="19dp" />

@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
@@ -17,12 +18,16 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -44,14 +49,16 @@ import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.cachemanager.CacheManager
+import org.osmdroid.tileprovider.modules.SqlTileWriter
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
+import org.osmdroid.views.overlay.mylocation.DirectedLocationOverlay
 import uz.nukus.antiradar.data.AppLanguage
 import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
@@ -73,7 +80,14 @@ import uz.nukus.antiradar.navigation.RouteEngine
 import uz.nukus.antiradar.navigation.SavedPlacesRepository
 import uz.nukus.antiradar.service.RadarService
 import uz.nukus.antiradar.ui.CameraAdapter
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.asinh
+import kotlin.math.tan
 
 class MainActivity : AppCompatActivity() {
 
@@ -89,18 +103,18 @@ class MainActivity : AppCompatActivity() {
     private val mapRefreshRunnable = Runnable { refreshVisibleMapMarkers(force = false) }
     private var markerRefreshJob: Job? = null
 
-    private var userMarker: Marker? = null
+    private var directedOverlay: DirectedLocationOverlay? = null
     private var routePolyline: Polyline? = null
     private var destinationMarker: Marker? = null
     private var lastRenderedRouteRef: Any? = null
     private var lastMapCenterInitialized = false
     private var lastUserMarkerLat = 0.0
     private var lastUserMarkerLon = 0.0
+    private var lastUserBearing = -999f
     private var lastMarkerQueryLat = Double.NaN
     private var lastMarkerQueryLon = Double.NaN
     private var lastMarkerQueryZoom = -1.0
     private var currentSearchQuery = ""
-    private var selectedRegionLabel = "Nukus"
     private var lastVisibleMarkerCount = 0
 
     private val permissionLauncher = registerForActivityResult(
@@ -137,7 +151,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         Configuration.getInstance().apply {
-            userAgentValue = "UZAntiradar/1.3.2 (Android)"
+            userAgentValue = "UZAntiradar/1.4.1 (Android)"
+            osmdroidBasePath = File(filesDir, "osmdroid").apply { mkdirs() }
+            osmdroidTileCache = File(cacheDir, "osmdroid/tiles").apply { mkdirs() }
             load(applicationContext, getSharedPreferences("osmdroid_prefs", MODE_PRIVATE))
             tileDownloadThreads = 4
             tileFileSystemThreads = 4
@@ -316,7 +332,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnPickRegion.setOnClickListener { showRegionPickerDialog() }
         binding.btnSearchPlace.setOnClickListener { showPlaceSearchDialog(assignMode = null) }
         binding.btnHomePlace.setOnClickListener {
             val home = savedPlaces.getHome()
@@ -631,7 +646,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (state.hasGpsFix && binding.viewMap.visibility == View.VISIBLE) {
-            updateUserMapMarker(state.latitude, state.longitude)
+            updateUserMapCursor(state.latitude, state.longitude, state.bearing, state.hasBearing)
             if (!lastMapCenterInitialized) {
                 binding.osmMap.controller.setCenter(GeoPoint(state.latitude, state.longitude))
                 lastMapCenterInitialized = true
@@ -734,36 +749,6 @@ class MainActivity : AppCompatActivity() {
         val isUser = camera.source == "user"
         val key = "${camera.speedLimit}_${camera.type.name}_$isUser"
         return markerIconCache.getOrPut(key) { createCameraMarkerDrawable(camera) }
-    }
-
-    private fun showRegionPickerDialog() {
-        val regions = listOf(
-            "Nukus (Qoraqalpog'iston)" to GeoPoint(42.4619, 59.6166),
-            "Urganch (Xorazm)" to GeoPoint(41.5500, 60.6333),
-            "Toshkent" to GeoPoint(41.2995, 69.2401),
-            "Samarqand" to GeoPoint(39.6542, 66.9597),
-            "Buxoro" to GeoPoint(39.7747, 64.4286),
-            "Andijon" to GeoPoint(40.7821, 72.3442),
-            "Farg'ona" to GeoPoint(40.3842, 71.7843),
-            "Namangan" to GeoPoint(40.9983, 71.6726),
-            "Qarshi (Qashqadaryo)" to GeoPoint(38.8606, 65.7891),
-            "Termiz (Surxondaryo)" to GeoPoint(37.2242, 67.2783),
-            "Jizzax" to GeoPoint(40.1158, 67.8422),
-            "Navoiy" to GeoPoint(40.0844, 65.3792),
-            "Guliston (Sirdaryo)" to GeoPoint(40.4897, 68.7842)
-        )
-        val names = regions.map { it.first }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Hududni tanlang")
-            .setItems(names) { _, idx ->
-                val (label, point) = regions[idx]
-                selectedRegionLabel = label.substringBefore(" ")
-                binding.btnPickRegion.text = "$selectedRegionLabel ▾"
-                binding.osmMap.mapOrientation = 0f
-                binding.osmMap.controller.animateTo(point, 13.0, 500L)
-                scheduleMapMarkerRefresh(force = true, delayMs = 480L)
-            }
-            .show()
     }
 
     private fun applyThemeMode() {
@@ -912,7 +897,6 @@ class MainActivity : AppCompatActivity() {
         updateSoundButtonLabel()
         updateRotateButtonLabel()
         updateSettingsButtons()
-        binding.btnPickRegion.text = "$selectedRegionLabel ▾"
         binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, lastVisibleMarkerCount)
         cameraAdapter.setAppLanguage(lang)
         submitFilteredCameras(repository.cameras.value)
@@ -920,23 +904,28 @@ class MainActivity : AppCompatActivity() {
         renderNavigationUi(ActiveRouteHolder.state.value)
     }
 
-    private fun updateUserMapMarker(lat: Double, lon: Double) {
-        if (kotlin.math.abs(lat - lastUserMarkerLat) < 0.00003 &&
-            kotlin.math.abs(lon - lastUserMarkerLon) < 0.00003 &&
-            userMarker != null
-        ) {
+    private fun updateUserMapCursor(lat: Double, lon: Double, bearing: Float, hasBearing: Boolean) {
+        val moved = kotlin.math.abs(lat - lastUserMarkerLat) >= 0.00002 ||
+            kotlin.math.abs(lon - lastUserMarkerLon) >= 0.00002
+        val rotated = hasBearing && kotlin.math.abs(bearing - lastUserBearing) >= 3f
+        if (!moved && !rotated && directedOverlay != null) {
             return
         }
         lastUserMarkerLat = lat
         lastUserMarkerLon = lon
-        val marker = userMarker ?: Marker(binding.osmMap).apply {
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            title = "Sizning joylashuvingiz"
-            icon = createUserDotDrawable()
-            userMarker = this
+
+        val overlay = directedOverlay ?: DirectedLocationOverlay(this).apply {
+            isEnabled = true
+            setShowAccuracy(true)
+            setDirectionArrow(createUserDotBitmap(), createUserArrowBitmap())
+            directedOverlay = this
             binding.osmMap.overlays.add(this)
         }
-        marker.position = GeoPoint(lat, lon)
+        overlay.location = GeoPoint(lat, lon)
+        if (hasBearing) {
+            lastUserBearing = bearing
+            overlay.setBearing(bearing)
+        }
         if (binding.viewMap.visibility == View.VISIBLE) {
             binding.osmMap.invalidate()
         }
@@ -1043,15 +1032,57 @@ class MainActivity : AppCompatActivity() {
         return BitmapDrawable(resources, bmp)
     }
 
-    private fun createUserDotDrawable(): BitmapDrawable {
-        val size = 40
+    private fun createUserDotBitmap(): Bitmap {
+        val size = 56
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#331F6FEB") }
         val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1F6FEB") }
-        canvas.drawCircle(size / 2f, size / 2f, 16f, outer)
-        canvas.drawCircle(size / 2f, size / 2f, 11f, inner)
-        return BitmapDrawable(resources, bmp)
+        canvas.drawCircle(cx, cy, 24f, halo)
+        canvas.drawCircle(cx, cy, 15f, outer)
+        canvas.drawCircle(cx, cy, 10f, inner)
+        return bmp
+    }
+
+    private fun createUserArrowBitmap(): Bitmap {
+        val size = 92
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+
+        val arrowPath = Path().apply {
+            moveTo(cx, 10f)
+            lineTo(size - 16f, size - 16f)
+            lineTo(cx, size - 30f)
+            lineTo(16f, size - 16f)
+            close()
+        }
+
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#66000000")
+            style = Paint.Style.FILL
+        }
+        canvas.save()
+        canvas.translate(0f, 4f)
+        canvas.drawPath(arrowPath, shadowPaint)
+        canvas.restore()
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5B82E")
+            style = Paint.Style.FILL
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(arrowPath, fillPaint)
+        canvas.drawPath(arrowPath, strokePaint)
+        return bmp
     }
 
     private fun updateSoundButtonLabel() {
@@ -1181,20 +1212,35 @@ class MainActivity : AppCompatActivity() {
     private fun showPlaceSearchDialog(assignMode: String?) {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 8)
+            setPadding(36, 20, 36, 8)
+        }
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
         }
         val queryInput = EditText(this).apply {
             hint = when (assignMode) {
-                "HOME" -> "Uy manzilini qidiring (masalan: Nukus ...)"
+                "HOME" -> "Uy manzilini qidiring"
                 "WORK" -> "Ish manzilini qidiring"
-                else -> "Manzil nomi (masalan: Nukus aeroport)"
+                else -> "Manzil (masalan: Orayliq bazar, Aeroport)"
             }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val clearInputBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 16f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            setPadding(16, 12, 16, 12)
+        }
+        inputRow.addView(queryInput)
+        inputRow.addView(clearInputBtn)
+
         val searchBtn = com.google.android.material.button.MaterialButton(this).apply {
             text = "Qidirish"
         }
         val listView = android.widget.ListView(this)
-        container.addView(queryInput)
+        container.addView(inputRow)
         container.addView(searchBtn)
         container.addView(
             listView,
@@ -1204,23 +1250,71 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        val currentItems = mutableListOf<PlaceResult>()
-        val adapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf())
-        listView.adapter = adapter
+        data class SearchRow(val place: PlaceResult, val tag: String)
+        val rows = mutableListOf<SearchRow>()
 
-        fun updateList(items: List<PlaceResult>) {
-            currentItems.clear()
-            currentItems.addAll(items)
-            adapter.clear()
-            adapter.addAll(items.map { "${it.name}\n${it.subtitle}" })
-            adapter.notifyDataSetChanged()
+        val stateNow = RadarStateHolder.state.value
+        val refLat = if (stateNow.hasGpsFix) stateNow.latitude else binding.osmMap.mapCenter.latitude
+        val refLon = if (stateNow.hasGpsFix) stateNow.longitude else binding.osmMap.mapCenter.longitude
+
+        lateinit var rowAdapter: BaseAdapter
+
+        fun reloadSavedRows() {
+            rows.clear()
+            savedPlaces.getHome()?.let { rows.add(SearchRow(it, "HOME")) }
+            savedPlaces.getWork()?.let { rows.add(SearchRow(it, "WORK")) }
+            savedPlaces.getRecents().forEach { rows.add(SearchRow(it, "RECENT")) }
+            rowAdapter.notifyDataSetChanged()
         }
 
-        val initial = mutableListOf<PlaceResult>()
-        savedPlaces.getHome()?.let { initial.add(it.copy(name = "🏠 ${it.name}")) }
-        savedPlaces.getWork()?.let { initial.add(it.copy(name = "💼 ${it.name}")) }
-        initial.addAll(savedPlaces.getRecents())
-        updateList(initial)
+        rowAdapter = object : BaseAdapter() {
+            override fun getCount(): Int = rows.size
+            override fun getItem(position: Int): Any = rows[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = convertView ?: LayoutInflater.from(this@MainActivity)
+                    .inflate(R.layout.item_place_result, parent, false)
+                val item = rows[position]
+                val tvTitle = view.findViewById<TextView>(R.id.tvPlaceTitle)
+                val tvSub = view.findViewById<TextView>(R.id.tvPlaceSubtitle)
+                val btnRemove = view.findViewById<TextView>(R.id.btnPlaceRemove)
+
+                val prefix = when (item.tag) {
+                    "HOME" -> "🏠 "
+                    "WORK" -> "💼 "
+                    "RECENT" -> "🕒 "
+                    else -> "📍 "
+                }
+                tvTitle.text = "$prefix${item.place.name}"
+
+                val distM = GeoUtils.distanceMeters(refLat, refLon, item.place.lat, item.place.lon)
+                val distLabel = if (distM >= 1000.0) {
+                    String.format(Locale.US, "%.1f km", distM / 1000.0)
+                } else {
+                    "${distM.toInt()} m"
+                }
+                tvSub.text = "$distLabel • ${item.place.subtitle}"
+
+                if (item.tag == "HOME" || item.tag == "WORK" || item.tag == "RECENT") {
+                    btnRemove.visibility = View.VISIBLE
+                    btnRemove.setOnClickListener {
+                        when (item.tag) {
+                            "HOME" -> savedPlaces.clearHome()
+                            "WORK" -> savedPlaces.clearWork()
+                            "RECENT" -> savedPlaces.removeRecent(item.place)
+                        }
+                        reloadSavedRows()
+                    }
+                } else {
+                    btnRemove.visibility = View.GONE
+                    btnRemove.setOnClickListener(null)
+                }
+                return view
+            }
+        }
+        listView.adapter = rowAdapter
+        reloadSavedRows()
 
         val dialog = AlertDialog.Builder(this)
             .setTitle(
@@ -1234,45 +1328,85 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Yopish", null)
             .create()
 
-        searchBtn.setOnClickListener {
-            val q = queryInput.text.toString().trim()
-            if (q.isEmpty()) return@setOnClickListener
+        var searchJob: Job? = null
+        val autoHandler = Handler(Looper.getMainLooper())
+        var autoRunnable: Runnable? = null
+
+        fun runPlaceSearch(q: String, showEmptyToast: Boolean) {
+            searchJob?.cancel()
             searchBtn.isEnabled = false
             searchBtn.text = "..."
-            val state = RadarStateHolder.state.value
-            val biasLat = if (state.hasGpsFix) state.latitude else binding.osmMap.mapCenter.latitude
-            val biasLon = if (state.hasGpsFix) state.longitude else binding.osmMap.mapCenter.longitude
-            lifecycleScope.launch {
-                val res = RouteEngine.searchPlaces(q, biasLat, biasLon)
+            searchJob = lifecycleScope.launch {
+                val res = RouteEngine.searchPlaces(q, refLat, refLon)
                 searchBtn.isEnabled = true
                 searchBtn.text = "Qidirish"
                 res.onSuccess { list ->
                     if (list.isEmpty()) {
-                        Toast.makeText(this@MainActivity, "Joy topilmadi", Toast.LENGTH_SHORT).show()
+                        if (showEmptyToast) {
+                            Toast.makeText(this@MainActivity, "Joy topilmadi", Toast.LENGTH_SHORT).show()
+                        }
                     } else {
-                        updateList(list)
+                        rows.clear()
+                        list.forEach { rows.add(SearchRow(it, "RESULT")) }
+                        rowAdapter.notifyDataSetChanged()
                     }
                 }.onFailure { err ->
-                    Toast.makeText(this@MainActivity, "Internet xatosi: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (showEmptyToast) {
+                        Toast.makeText(this@MainActivity, "Internet xatosi: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
 
+        clearInputBtn.setOnClickListener {
+            queryInput.setText("")
+            reloadSavedRows()
+        }
+
+        queryInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                autoRunnable?.let { autoHandler.removeCallbacks(it) }
+                val q = s?.toString()?.trim().orEmpty()
+                if (q.isEmpty()) {
+                    searchJob?.cancel()
+                    reloadSavedRows()
+                } else if (q.length >= 2) {
+                    val task = Runnable { runPlaceSearch(q, showEmptyToast = false) }
+                    autoRunnable = task
+                    autoHandler.postDelayed(task, 420L)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        searchBtn.setOnClickListener {
+            val q = queryInput.text.toString().trim()
+            if (q.isNotEmpty()) {
+                autoRunnable?.let { autoHandler.removeCallbacks(it) }
+                runPlaceSearch(q, showEmptyToast = true)
+            }
+        }
+
         listView.setOnItemClickListener { _, _, pos, _ ->
-            val picked = currentItems.getOrNull(pos) ?: return@setOnItemClickListener
-            val clean = picked.copy(name = picked.name.removePrefix("🏠 ").removePrefix("💼 "))
+            val picked = rows.getOrNull(pos)?.place ?: return@setOnItemClickListener
             when (assignMode) {
                 "HOME" -> {
-                    savedPlaces.setHome(clean)
-                    Toast.makeText(this, "Uy saqlandi: ${clean.name}", Toast.LENGTH_SHORT).show()
+                    savedPlaces.setHome(picked)
+                    Toast.makeText(this, "Uy saqlandi: ${picked.name}", Toast.LENGTH_SHORT).show()
                 }
                 "WORK" -> {
-                    savedPlaces.setWork(clean)
-                    Toast.makeText(this, "Ish saqlandi: ${clean.name}", Toast.LENGTH_SHORT).show()
+                    savedPlaces.setWork(picked)
+                    Toast.makeText(this, "Ish saqlandi: ${picked.name}", Toast.LENGTH_SHORT).show()
                 }
-                else -> startNavigationTo(clean)
+                else -> startNavigationTo(picked)
             }
             dialog.dismiss()
+        }
+
+        dialog.setOnDismissListener {
+            autoRunnable?.let { autoHandler.removeCallbacks(it) }
+            searchJob?.cancel()
         }
 
         dialog.show()
@@ -1325,57 +1459,109 @@ class MainActivity : AppCompatActivity() {
 
     private fun downloadVisibleAreaOffline() {
         val box = binding.osmMap.boundingBox
-        if (box == null) {
+        if (box == null || (box.latNorth - box.latSouth) < 0.0001) {
             Toast.makeText(this, "Avval xaritani oching", Toast.LENGTH_SHORT).show()
             return
         }
-        val minZoom = 12
-        val maxZoom = 15
-        val cacheManager = CacheManager(binding.osmMap)
-        val count = cacheManager.possibleTilesInArea(box, minZoom, maxZoom)
-        if (count > 800) {
+
+        val latMin = box.latSouth.coerceIn(-85.0, 85.0)
+        val latMax = box.latNorth.coerceIn(-85.0, 85.0)
+        val lonMin = box.lonWest.coerceIn(-180.0, 180.0)
+        val lonMax = box.lonEast.coerceIn(-180.0, 180.0)
+
+        fun latToTileY(lat: Double, z: Int): Int {
+            val rad = Math.toRadians(lat)
+            val n = 1 shl z
+            return ((1.0 - asinh(tan(rad)) / PI) / 2.0 * n).toInt().coerceIn(0, n - 1)
+        }
+
+        fun lonToTileX(lon: Double, z: Int): Int {
+            val n = 1 shl z
+            return (((lon + 180.0) / 360.0) * n).toInt().coerceIn(0, n - 1)
+        }
+
+        val tileIndices = ArrayList<Long>()
+        for (z in 12..15) {
+            val x1 = lonToTileX(lonMin, z)
+            val x2 = lonToTileX(lonMax, z)
+            val y1 = latToTileY(latMax, z)
+            val y2 = latToTileY(latMin, z)
+            for (x in minOf(x1, x2)..maxOf(x1, x2)) {
+                for (y in minOf(y1, y2)..maxOf(y1, y2)) {
+                    tileIndices.add(MapTileIndex.getTileIndex(z, x, y))
+                    if (tileIndices.size > 450) break
+                }
+                if (tileIndices.size > 450) break
+            }
+            if (tileIndices.size > 450) break
+        }
+
+        if (tileIndices.size > 450) {
             Toast.makeText(
                 this,
-                "Hudud juda katta ($count ta kafel). Biroz yaqinlashtiring.",
+                "Hudud juda katta. Biroz yaqinlashtiring.",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
+
         binding.btnSaveOffline.isEnabled = false
         binding.btnSaveOffline.text = "0%"
-        cacheManager.downloadAreaAsync(
-            this,
-            box,
-            minZoom,
-            maxZoom,
-            object : CacheManager.CacheManagerCallback {
-                override fun onTaskComplete() {
-                    runOnUiThread {
-                        binding.btnSaveOffline.isEnabled = true
-                        binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(settings.appLanguage)
-                        Toast.makeText(this@MainActivity, "Hudud oflayn saqlandi!", Toast.LENGTH_SHORT).show()
-                    }
-                }
 
-                override fun updateProgress(progress: Int, currentZoomLevel: Int, zoomMin: Int, zoomMax: Int) {
-                    runOnUiThread {
-                        val pct = if (count > 0) (progress * 100 / count).coerceIn(0, 100) else 0
-                        binding.btnSaveOffline.text = "$pct%"
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val writer = SqlTileWriter()
+                    val tileSource = TileSourceFactory.MAPNIK
+                    var savedCount = 0
+                    try {
+                        for ((idx, tileIndex) in tileIndices.withIndex()) {
+                            runCatching {
+                                val url = tileSource.getTileURLString(tileIndex)
+                                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 8000
+                                    readTimeout = 8000
+                                    setRequestProperty("User-Agent", "UZAntiradar/1.4.1 (Android)")
+                                }
+                                if (conn.responseCode in 200..299) {
+                                    val bytes = conn.inputStream.use { it.readBytes() }
+                                    if (bytes.isNotEmpty()) {
+                                        writer.saveFile(tileSource, tileIndex, ByteArrayInputStream(bytes), null)
+                                        savedCount++
+                                    }
+                                }
+                                conn.disconnect()
+                            }
+                            if (idx % 6 == 0 || idx == tileIndices.lastIndex) {
+                                val pct = ((idx + 1) * 100 / tileIndices.size).coerceIn(0, 100)
+                                withContext(Dispatchers.Main) {
+                                    binding.btnSaveOffline.text = "$pct%"
+                                }
+                            }
+                        }
+                    } finally {
+                        runCatching { writer.onDetach() }
                     }
-                }
-
-                override fun downloadStarted() = Unit
-                override fun setPossibleTilesInArea(total: Int) = Unit
-
-                override fun onTaskFailed(errors: Int) {
-                    runOnUiThread {
-                        binding.btnSaveOffline.isEnabled = true
-                        binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(settings.appLanguage)
-                        Toast.makeText(this@MainActivity, "Oflayn yuklashda $errors xato", Toast.LENGTH_SHORT).show()
-                    }
+                    savedCount
                 }
             }
-        )
+
+            binding.btnSaveOffline.isEnabled = true
+            binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(settings.appLanguage)
+            result.onSuccess { saved ->
+                Toast.makeText(
+                    this@MainActivity,
+                    "Oflayn saqlandi: $saved / ${tileIndices.size} kafel",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    this@MainActivity,
+                    "Oflayn xatosi: ${err.message}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private fun hasLocationPermission(): Boolean {

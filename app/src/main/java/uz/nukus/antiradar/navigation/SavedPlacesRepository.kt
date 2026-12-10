@@ -10,9 +10,11 @@ class SavedPlacesRepository(context: Context) {
 
     fun getHome(): PlaceResult? = readPlace(KEY_HOME)
     fun setHome(place: PlaceResult) = writePlace(KEY_HOME, place)
+    fun clearHome() = prefs.edit().remove(KEY_HOME).apply()
 
     fun getWork(): PlaceResult? = readPlace(KEY_WORK)
     fun setWork(place: PlaceResult) = writePlace(KEY_WORK, place)
+    fun clearWork() = prefs.edit().remove(KEY_WORK).apply()
 
     fun getRecents(): List<PlaceResult> {
         val raw = prefs.getString(KEY_RECENTS, null) ?: return emptyList()
@@ -26,9 +28,22 @@ class SavedPlacesRepository(context: Context) {
         val current = getRecents().filterNot {
             kotlin.math.abs(it.lat - place.lat) < 0.0002 && kotlin.math.abs(it.lon - place.lon) < 0.0002
         }
-        val updated = (listOf(place) + current).take(8)
+        val updated = (listOf(place) + current).take(10)
+        saveRecents(updated)
+    }
+
+    fun removeRecent(place: PlaceResult) {
+        val updated = getRecents().filterNot {
+            kotlin.math.abs(it.lat - place.lat) < 0.0002 &&
+                kotlin.math.abs(it.lon - place.lon) < 0.0002 &&
+                it.name == place.name
+        }
+        saveRecents(updated)
+    }
+
+    private fun saveRecents(list: List<PlaceResult>) {
         val arr = JSONArray()
-        updated.forEach { arr.put(toJson(it)) }
+        list.forEach { arr.put(toJson(it)) }
         prefs.edit().putString(KEY_RECENTS, arr.toString()).apply()
     }
 
