@@ -551,9 +551,9 @@ class MainActivity : AppCompatActivity() {
         val cLat = center.latitude
         val cLon = center.longitude
 
-        val visible = if (box != null && box.latSpan > 0.0001) {
-            val latPad = box.latSpan * 0.2
-            val lonPad = box.lonSpan * 0.2
+        val visible = if (box != null && (box.latNorth - box.latSouth) > 0.0001) {
+            val latPad = (box.latNorth - box.latSouth) * 0.2
+            val lonPad = kotlin.math.abs(box.lonEast - box.lonWest) * 0.2
             cameras.filter { cam ->
                 cam.lat in (box.latSouth - latPad)..(box.latNorth + latPad) &&
                     cam.lon in (box.lonWest - lonPad)..(box.lonEast + lonPad)
