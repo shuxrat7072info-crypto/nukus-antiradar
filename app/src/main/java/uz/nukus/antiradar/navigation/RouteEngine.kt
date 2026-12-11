@@ -5,14 +5,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
-import org.osmdroid.util.GeoPoint
 import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.model.RadarCamera
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.min
+
+data class LatLon(
+    val latitude: Double,
+    val longitude: Double
+)
 
 data class PlaceResult(
     val name: String,
@@ -34,7 +39,7 @@ data class NavRoute(
     val destinationName: String,
     val destLat: Double,
     val destLon: Double,
-    val points: List<GeoPoint>,
+    val points: List<LatLon>,
     val steps: List<NavStep>,
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
@@ -66,28 +71,82 @@ object ActiveRouteHolder {
 
 object RouteEngine {
 
+    private data class LocalGazetteerEntry(
+        val name: String,
+        val subtitle: String,
+        val keywords: String,
+        val lat: Double,
+        val lon: Double
+    )
+
+    // Built-in offline Uzbekistan gazetteer (cities & key Nukus/Tashkent landmarks)
+    private val OFFLINE_GAZETTEER = listOf(
+        LocalGazetteerEntry("Nukus Markaziy Bozor (Orayliq bazar)", "Nukus, Qoraqalpog'iston", "nukus orayliq bazar bozor markaziy", 42.4608, 59.6176),
+        LocalGazetteerEntry("Nukus Xalqaro Aeroporti", "Aeroport ko'chasi, Nukus", "nukus aeroport airport аеропорт", 42.4889, 59.6233),
+        LocalGazetteerEntry("Nukus Temir Yo'l Vokzali", "Vokzal, Nukus", "nukus vokzal temir yol вокзал", 42.4445, 59.6442),
+        LocalGazetteerEntry("Góne Qala Bazarı", "Nukus", "nukus gone qala eski shahar bazar", 42.4535, 59.5895),
+        LocalGazetteerEntry("Savitskiy Muzeyi", "Nukus, Rzayev ko'chasi", "nukus savitskiy muzey museum", 42.4660, 59.6126),
+        LocalGazetteerEntry("QMU (Berdaq nomidagi universitet)", "Nukus, Ch.Abdirov", "nukus qmu berdaq universitet", 42.4562, 59.6050),
+        LocalGazetteerEntry("Mega Nukus / Markaz", "Nukus, Do'stlik guzari", "nukus mega dostlik markaz", 42.4648, 59.6161),
+        LocalGazetteerEntry("Xo'jayli markazi", "Xo'jayli, Qoraqalpog'iston", "xojayli xodjeyli хожейли", 42.3982, 59.4480),
+        LocalGazetteerEntry("Taxiatosh", "Taxiatosh, Qoraqalpog'iston", "taxiatosh takhiatash тахиаташ", 42.3270, 59.5750),
+        LocalGazetteerEntry("Beruniy", "Beruniy, Qoraqalpog'iston", "beruniy beruyni беруний", 41.6911, 60.7525),
+        LocalGazetteerEntry("To'rtko'l", "To'rtko'l, Qoraqalpog'iston", "tortkol to'rtko'l турткуль", 41.5517, 61.0003),
+        LocalGazetteerEntry("Qo'ng'irot", "Qo'ng'irot, Qoraqalpog'iston", "qongirot kungrad кунград", 43.0714, 58.9042),
+        LocalGazetteerEntry("Chimboy", "Chimboy, Qoraqalpog'iston", "chimboy chimbay чимбай", 42.9367, 59.7764),
+        LocalGazetteerEntry("Mo'ynoq", "Mo'ynoq, Qoraqalpog'iston", "moynoq muynak муйнак", 43.7683, 59.0214),
+        LocalGazetteerEntry("Urganch", "Xorazm viloyati", "urgench urganch ургенч", 41.5500, 60.6333),
+        LocalGazetteerEntry("Xiva (Ichan Qal'a)", "Xiva, Xorazm", "xiva khiva хива ichan qala", 41.3783, 60.3639),
+        LocalGazetteerEntry("Toshkent (Amir Temur maydoni)", "Toshkent shahri", "toshkent tashkent ташкент markaz", 41.3111, 69.2797),
+        LocalGazetteerEntry("Toshkent Xalqaro Aeroporti", "Toshkent", "toshkent aeroport аеропорт", 41.2579, 69.2812),
+        LocalGazetteerEntry("Chorsu Bozori", "Toshkent", "chorsu bozor чорсу", 41.3267, 69.2351),
+        LocalGazetteerEntry("Samarqand (Registon)", "Samarqand", "samarqand samarkand самарканд registon", 39.6548, 66.9757),
+        LocalGazetteerEntry("Buxoro", "Buxoro viloyati", "buxoro bukhara бухара", 39.7747, 64.4286),
+        LocalGazetteerEntry("Navoiy", "Navoiy viloyati", "navoiy navoi навои", 40.0844, 65.3792),
+        LocalGazetteerEntry("Qarshi", "Qashqadaryo", "qarshi karshi карши", 38.8606, 65.7891),
+        LocalGazetteerEntry("Termiz", "Surxondaryo", "termiz termez термез", 37.2242, 67.2783),
+        LocalGazetteerEntry("Jizzax", "Jizzax viloyati", "jizzax jizzakh джизак", 40.1158, 67.8422),
+        LocalGazetteerEntry("Guliston", "Sirdaryo", "guliston gulistan гулистан", 40.4897, 68.7842),
+        LocalGazetteerEntry("Qo'qon", "Farg'ona viloyati", "qoqon kokand коканд", 40.5286, 70.9425),
+        LocalGazetteerEntry("Farg'ona", "Farg'ona viloyati", "fargona fergana фергана", 40.3842, 71.7843),
+        LocalGazetteerEntry("Namangan", "Namangan viloyati", "namangan наманган", 40.9983, 71.6726),
+        LocalGazetteerEntry("Andijon", "Andijon viloyati", "andijon andijan андижан", 40.7821, 72.3442)
+    )
+
     suspend fun searchPlaces(query: String, biasLat: Double, biasLon: Double): Result<List<PlaceResult>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val trimmed = query.trim()
                 if (trimmed.isEmpty()) return@runCatching emptyList()
 
-                val variants = buildQueryVariants(trimmed)
+                val regionHint = GeoUtils.detectRegionName(biasLat, biasLon, "uz")
                 val collected = ArrayList<PlaceResult>()
 
+                // 1. Offline local Uzbekistan gazetteer matches first (works offline too!)
+                val qLow = normalizeLatin(trimmed).lowercase()
+                for (entry in OFFLINE_GAZETTEER) {
+                    if (entry.keywords.contains(qLow) ||
+                        normalizeLatin(entry.name).lowercase().contains(qLow)
+                    ) {
+                        collected.add(PlaceResult(entry.name, entry.subtitle, entry.lat, entry.lon))
+                    }
+                }
+
+                // 2. Online region-biased queries (Photon + Nominatim with region context)
+                val variants = buildQueryVariants(trimmed, regionHint)
                 for (v in variants) {
                     runCatching { searchPhoton(v, biasLat, biasLon) }.getOrNull()?.let {
                         collected.addAll(it)
                     }
-                    if (collected.size < 6) {
+                    if (collected.size < 8) {
                         runCatching { searchNominatim(v, biasLat, biasLon) }.getOrNull()?.let {
                             collected.addAll(it)
                         }
                     }
-                    if (collected.size >= 10) break
+                    if (collected.size >= 14) break
                 }
 
-                // Deduplicate within ~80m and rank closest to user's area first
+                // Deduplicate within ~80m and score by distance + name match quality
                 val unique = ArrayList<PlaceResult>()
                 for (item in collected) {
                     val dup = unique.any {
@@ -97,16 +156,29 @@ object RouteEngine {
                     if (!dup) unique.add(item)
                 }
 
-                unique.sortedBy { GeoUtils.distanceMeters(biasLat, biasLon, it.lat, it.lon) }
-                    .take(12)
+                unique.sortedWith(
+                    compareBy<PlaceResult> {
+                        val distKm = GeoUtils.distanceMeters(biasLat, biasLon, it.lat, it.lon) / 1000.0
+                        val sameRegion = it.subtitle.contains(regionHint, ignoreCase = true)
+                        val exactStart = normalizeLatin(it.name).lowercase().startsWith(qLow)
+                        var score = distKm
+                        if (sameRegion) score -= 40.0
+                        if (exactStart) score -= 15.0
+                        score
+                    }
+                ).take(15)
             }
         }
 
-    private fun buildQueryVariants(raw: String): List<String> {
-        val list = linkedSetOf(raw)
+    private fun buildQueryVariants(raw: String, regionHint: String): List<String> {
+        val list = linkedSetOf<String>()
         val normalized = normalizeLatin(raw)
+        // Prefer user's detected region first so local streets match the map!
+        if (!normalized.contains(regionHint, ignoreCase = true) && regionHint != "O'zbekiston") {
+            list.add("$raw, $regionHint")
+        }
+        list.add(raw)
         list.add(normalized)
-        // If Latin input, also add Cyrillic approximation for OSM Russian/Karakalpak Cyrillic POIs
         if (raw.any { it in 'a'..'z' || it in 'A'..'Z' }) {
             list.add(latinToCyrillic(normalized))
         }
@@ -158,13 +230,14 @@ object RouteEngine {
                 .ifBlank { query }
             val parts = listOfNotNull(
                 props.optString("street").takeIf { it.isNotBlank() && it != name },
+                props.optString("district").takeIf { it.isNotBlank() },
                 props.optString("city").takeIf { it.isNotBlank() },
                 props.optString("state").takeIf { it.isNotBlank() }
             )
             results.add(
                 PlaceResult(
                     name = name,
-                    subtitle = parts.joinToString(", ").ifBlank { "O'zbekiston" },
+                    subtitle = parts.joinToString(", ").ifBlank { GeoUtils.detectRegionName(lat, lon) },
                     lat = lat,
                     lon = lon
                 )
@@ -175,15 +248,15 @@ object RouteEngine {
 
     private fun searchNominatim(query: String, biasLat: Double, biasLon: Double): List<PlaceResult> {
         val enc = URLEncoder.encode(query, "UTF-8")
-        val left = biasLon - 0.8
-        val right = biasLon + 0.8
-        val top = biasLat + 0.8
-        val bottom = biasLat - 0.8
+        val left = biasLon - 0.55
+        val right = biasLon + 0.55
+        val top = biasLat + 0.55
+        val bottom = biasLat - 0.55
         val url =
-            "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=uz&limit=8" +
+            "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=uz&limit=10" +
                 "&viewbox=$left,$top,$right,$bottom&accept-language=uz,kaa,ru&q=$enc"
         val body = httpGet(url)
-        val arr = org.json.JSONArray(body)
+        val arr = JSONArray(body)
         val results = ArrayList<PlaceResult>()
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
@@ -222,10 +295,10 @@ object RouteEngine {
             val totalDur = routeObj.getDouble("duration")
 
             val coordsArr = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
-            val points = ArrayList<GeoPoint>(coordsArr.length())
+            val points = ArrayList<LatLon>(coordsArr.length())
             for (i in 0 until coordsArr.length()) {
                 val pt = coordsArr.getJSONArray(i)
-                points.add(GeoPoint(pt.getDouble(1), pt.getDouble(0)))
+                points.add(LatLon(pt.getDouble(1), pt.getDouble(0)))
             }
 
             val steps = ArrayList<NavStep>()
@@ -265,11 +338,10 @@ object RouteEngine {
         }
     }
 
-    private fun countCamerasAlongRoute(points: List<GeoPoint>, cameras: List<RadarCamera>): Int {
+    private fun countCamerasAlongRoute(points: List<LatLon>, cameras: List<RadarCamera>): Int {
         if (points.isEmpty() || cameras.isEmpty()) return 0
-        // Sample polyline every ~60m for fast O(N) check
-        val sampled = ArrayList<GeoPoint>()
-        var lastPt: GeoPoint? = null
+        val sampled = ArrayList<LatLon>()
+        var lastPt: LatLon? = null
         for (pt in points) {
             val prev = lastPt
             if (prev == null || GeoUtils.distanceMeters(prev.latitude, prev.longitude, pt.latitude, pt.longitude) >= 50.0) {
@@ -306,7 +378,6 @@ object RouteEngine {
             )
         }
 
-        // Advance step index when passing maneuver point
         var stepIdx = currentIdx.coerceIn(0, (route.steps.size - 1).coerceAtLeast(0))
         while (stepIdx < route.steps.size - 1) {
             val curStep = route.steps[stepIdx]
@@ -327,7 +398,6 @@ object RouteEngine {
             distToDest.toInt()
         }
 
-        // Estimate remaining distance from nearest route vertex
         var minRouteDist = Double.MAX_VALUE
         var nearestPtIdx = 0
         for (i in route.points.indices) {
@@ -366,7 +436,7 @@ object RouteEngine {
             connectTimeout = 12000
             readTimeout = 15000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "UZAntiradar/1.4 (Android)")
+            setRequestProperty("User-Agent", "UZAntiradar/1.5 (Android)")
         }
         val code = conn.responseCode
         if (code !in 200..299) {

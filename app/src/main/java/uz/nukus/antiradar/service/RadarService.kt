@@ -28,9 +28,11 @@ import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
 import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
+import uz.nukus.antiradar.data.TripReportRepository
 import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.engine.RadarStateHolder
+import uz.nukus.antiradar.integration.TelegramReporter
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.navigation.ActiveRouteHolder
 import uz.nukus.antiradar.navigation.RouteEngine
@@ -41,6 +43,7 @@ class RadarService : Service(), LocationListener {
 
     private lateinit var locationManager: LocationManager
     private lateinit var repository: CameraRepository
+    private lateinit var reportRepo: TripReportRepository
     private lateinit var settings: RadarSettings
     private lateinit var audioManager: AlertAudioManager
     private lateinit var overlayController: OverlayController
@@ -52,6 +55,15 @@ class RadarService : Service(), LocationListener {
     private var maxSpeedKmh = 0
     private var speedSampleSum = 0L
     private var speedSampleCount = 0
+    private var overspeedEventsCount = 0
+
+    private var currentSessionId = -1L
+    private var sessionStartMs = 0L
+    private var lastSessionFlushMs = 0L
+    private var lastLoggedCamId = ""
+    private var lastLoggedCamMs = 0L
+    private var lastOverspeedLoggedCamId = ""
+    private var lastOverspeedLoggedMs = 0L
 
     private var lastNavStepSpoken = -1
     private var lastNavPromptTier = 0
@@ -62,6 +74,7 @@ class RadarService : Service(), LocationListener {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         repository = CameraRepository.getInstance(this)
+        reportRepo = TripReportRepository.getInstance(this)
         settings = RadarSettings(this)
         audioManager = AlertAudioManager(this)
         overlayController = OverlayController(this) { quickAddCurrentLocation() }
@@ -74,17 +87,28 @@ class RadarService : Service(), LocationListener {
                 stopRadar()
                 return START_NOT_STICKY
             }
+            ACTION_QUICK_ADD -> {
+                quickAddCurrentLocation()
+            }
             ACTION_RESET_TRIP -> {
+                flushSessionToDb()
                 tripDistanceMeters = 0.0
                 maxSpeedKmh = 0
                 speedSampleSum = 0L
                 speedSampleCount = 0
+                overspeedEventsCount = 0
+                sessionStartMs = System.currentTimeMillis()
+                currentSessionId = reportRepo.startSession(
+                    RadarStateHolder.state.value.detectedRegion,
+                    sessionStartMs
+                )
                 RadarStateHolder.update {
                     it.copy(
                         tripDistanceMeters = 0.0,
                         maxSpeedKmh = 0,
                         avgSpeedKmh = 0,
-                        camerasAlertedCount = detector.totalAlertedCameras
+                        camerasAlertedCount = detector.totalAlertedCameras,
+                        overspeedEventsCount = 0
                     )
                 }
             }
@@ -104,6 +128,13 @@ class RadarService : Service(), LocationListener {
             else -> {
                 startForeground(NOTIFICATION_ID, buildNotification("UZ Antiradar faol"))
                 startLocationUpdates()
+                if (currentSessionId <= 0L) {
+                    sessionStartMs = System.currentTimeMillis()
+                    currentSessionId = reportRepo.startSession(
+                        RadarStateHolder.state.value.detectedRegion,
+                        sessionStartMs
+                    )
+                }
                 if (settings.overlayEnabled && overlayController.canDraw()) {
                     overlayController.show()
                 }
@@ -178,6 +209,7 @@ class RadarService : Service(), LocationListener {
             speedSampleCount++
         }
         val avgSpeed = if (speedSampleCount > 0) (speedSampleSum / speedSampleCount).toInt() else 0
+        val regionName = GeoUtils.detectRegionName(location.latitude, location.longitude, settings.appLanguage.code)
 
         val cameras = repository.cameras.value
         val alert = detector.evaluate(
@@ -192,17 +224,48 @@ class RadarService : Service(), LocationListener {
             toleranceKmh = settings.speedToleranceKmh
         )
 
-        if (alert != null && alert.shouldTriggerSound) {
-            audioManager.playAlert(
-                alert = alert,
-                soundMode = settings.soundMode,
-                useAudioFocus = settings.audioFocusEnabled,
-                appLanguage = settings.appLanguage,
-                voiceLanguage = settings.voiceLanguage
-            )
+        val nowMs = System.currentTimeMillis()
+        if (alert != null) {
+            val isNewCamPass = alert.camera.id != lastLoggedCamId || (nowMs - lastLoggedCamMs) > 45_000L
+            val isNewOverspeed = alert.isOverspeed &&
+                (alert.camera.id != lastOverspeedLoggedCamId || (nowMs - lastOverspeedLoggedMs) > 45_000L)
+
+            if (isNewCamPass || isNewOverspeed) {
+                if (isNewOverspeed) {
+                    overspeedEventsCount++
+                    lastOverspeedLoggedCamId = alert.camera.id
+                    lastOverspeedLoggedMs = nowMs
+                }
+                lastLoggedCamId = alert.camera.id
+                lastLoggedCamMs = nowMs
+                reportRepo.logRadarEvent(
+                    camera = alert.camera,
+                    driverSpeedKmh = speedKmh,
+                    isOverspeed = alert.isOverspeed,
+                    lat = location.latitude,
+                    lon = location.longitude,
+                    regionName = regionName,
+                    nowMs = nowMs
+                )
+            }
+
+            if (alert.shouldTriggerSound) {
+                audioManager.playAlert(
+                    alert = alert,
+                    soundMode = settings.soundMode,
+                    useAudioFocus = settings.audioFocusEnabled,
+                    appLanguage = settings.appLanguage,
+                    voiceLanguage = settings.voiceLanguage
+                )
+            }
         }
 
         evaluateActiveRoute(location.latitude, location.longitude)
+
+        if (nowMs - lastSessionFlushMs >= 15_000L) {
+            lastSessionFlushMs = nowMs
+            flushSessionToDb(regionName, avgSpeed)
+        }
 
         val highwayActive = settings.highwayModeAuto && speedKmh >= 70
 
@@ -215,6 +278,7 @@ class RadarService : Service(), LocationListener {
                 hasBearing = location.hasBearing(),
                 latitude = location.latitude,
                 longitude = location.longitude,
+                detectedRegion = regionName,
                 activeAlert = alert,
                 cameraCount = cameras.size,
                 isOverlayActive = overlayController.isShowing(),
@@ -222,7 +286,8 @@ class RadarService : Service(), LocationListener {
                 tripDistanceMeters = tripDistanceMeters,
                 maxSpeedKmh = maxSpeedKmh,
                 avgSpeedKmh = avgSpeed,
-                camerasAlertedCount = detector.totalAlertedCameras
+                camerasAlertedCount = detector.totalAlertedCameras,
+                overspeedEventsCount = overspeedEventsCount
             )
         }
 
@@ -232,10 +297,30 @@ class RadarService : Service(), LocationListener {
         val notifText = if (alert != null) {
             "${AppStrings.cameraLabel(alert.camera.type, lang)} • ${alert.distanceMeters} m (${alert.camera.speedLimit} km/h)"
         } else {
-            "${AppStrings.statusHeader(lang, true, cameras.size)} • $speedKmh km/h"
+            "$regionName • $speedKmh km/h"
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIFICATION_ID, buildNotification(notifText))
+    }
+
+    private fun flushSessionToDb(
+        regionName: String = RadarStateHolder.state.value.detectedRegion,
+        avgSpeed: Int = if (speedSampleCount > 0) (speedSampleSum / speedSampleCount).toInt() else 0
+    ) {
+        if (currentSessionId <= 0L) return
+        val nowMs = System.currentTimeMillis()
+        val durSec = ((nowMs - sessionStartMs) / 1000L).coerceAtLeast(0L)
+        reportRepo.updateSession(
+            sessionId = currentSessionId,
+            distanceMeters = tripDistanceMeters,
+            durationSec = durSec,
+            maxSpeedKmh = maxSpeedKmh,
+            avgSpeedKmh = avgSpeed,
+            camerasPassed = detector.totalAlertedCameras,
+            overspeedCount = overspeedEventsCount,
+            regionName = regionName,
+            endedAt = nowMs
+        )
     }
 
     private fun evaluateActiveRoute(lat: Double, lon: Double) {
@@ -325,13 +410,34 @@ class RadarService : Service(), LocationListener {
             speedLimit = 60,
             bearing = bearing,
             type = CameraType.SPEED,
-            name = "Mening kameram (60)"
+            name = "${state.detectedRegion} • Mening kameram (60)"
         )
         RadarStateHolder.update { it.copy(cameraCount = repository.cameras.value.size) }
         Toast.makeText(this, "Nuqta bazaga qo'shildi (60 km/h)", Toast.LENGTH_SHORT).show()
     }
 
     private fun stopRadar() {
+        val avgSpeed = if (speedSampleCount > 0) (speedSampleSum / speedSampleCount).toInt() else 0
+        val region = RadarStateHolder.state.value.detectedRegion
+        flushSessionToDb(region, avgSpeed)
+
+        val dist = tripDistanceMeters
+        val durSec = if (sessionStartMs > 0L) (System.currentTimeMillis() - sessionStartMs) / 1000L else 0L
+        val cams = detector.totalAlertedCameras
+        val overs = overspeedEventsCount
+        val mSpd = maxSpeedKmh
+        if (settings.telegramAutoSendTrip && dist >= 50.0 &&
+            settings.telegramBotToken.isNotBlank() && settings.telegramChatId.isNotBlank()
+        ) {
+            val token = settings.telegramBotToken
+            val chatId = settings.telegramChatId
+            val msg = TelegramReporter.formatTripFinished(dist, durSec, mSpd, avgSpeed, cams, overs, region)
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                TelegramReporter.sendMessage(token, chatId, msg)
+            }
+        }
+        currentSessionId = -1L
+
         runCatching { locationManager.removeUpdates(this) }
         overlayController.hide()
         detector.resetCooldowns()
@@ -355,6 +461,14 @@ class RadarService : Service(), LocationListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val addIntent = Intent(this, RadarService::class.java).apply { action = ACTION_QUICK_ADD }
+        val addPending = PendingIntent.getService(
+            this,
+            2,
+            addIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val stopIntent = Intent(this, RadarService::class.java).apply { action = ACTION_STOP }
         val stopPending = PendingIntent.getService(
             this,
@@ -369,6 +483,7 @@ class RadarService : Service(), LocationListener {
             .setContentText(contentText)
             .setContentIntent(openPending)
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_input_add, "+ Kamera", addPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "To'xtatish", stopPending)
             .build()
     }
@@ -386,6 +501,7 @@ class RadarService : Service(), LocationListener {
     }
 
     override fun onDestroy() {
+        flushSessionToDb()
         serviceScope.cancel()
         runCatching { locationManager.removeUpdates(this) }
         overlayController.hide()
@@ -401,6 +517,7 @@ class RadarService : Service(), LocationListener {
         const val NOTIFICATION_ID = 101
         const val ACTION_START = "uz.nukus.antiradar.START"
         const val ACTION_STOP = "uz.nukus.antiradar.STOP"
+        const val ACTION_QUICK_ADD = "uz.nukus.antiradar.QUICK_ADD"
         const val ACTION_SHOW_OVERLAY = "uz.nukus.antiradar.SHOW_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "uz.nukus.antiradar.HIDE_OVERLAY"
         const val ACTION_RESET_TRIP = "uz.nukus.antiradar.RESET_TRIP"

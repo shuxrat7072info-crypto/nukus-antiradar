@@ -41,6 +41,8 @@ class SavedPlacesRepository(context: Context) {
         saveRecents(updated)
     }
 
+    fun clearRecents() = prefs.edit().remove(KEY_RECENTS).apply()
+
     private fun saveRecents(list: List<PlaceResult>) {
         val arr = JSONArray()
         list.forEach { arr.put(toJson(it)) }

@@ -15,7 +15,8 @@ import java.net.URL
 
 class CameraRepository private constructor(private val context: Context) {
 
-    private val dbFile = File(context.filesDir, "uz_cameras_local_v2.json")
+    private val dbFile = File(context.filesDir, "uz_cameras_local_v3.json")
+    private val prevDbFileV2 = File(context.filesDir, "uz_cameras_local_v2.json")
     private val legacyDbFile = File(context.filesDir, "nukus_cameras_local.json")
     private val _cameras = MutableStateFlow<List<RadarCamera>>(emptyList())
     val cameras: StateFlow<List<RadarCamera>> = _cameras.asStateFlow()
@@ -31,15 +32,16 @@ class CameraRepository private constructor(private val context: Context) {
                 .getOrElse { loadFromAssets() }
         } else {
             val assetsList = loadFromAssets()
-            val legacyUsers = if (legacyDbFile.exists()) {
-                runCatching {
-                    parseJsonArray(legacyDbFile.readText(Charsets.UTF_8))
-                        .filter { it.source == "user" }
-                }.getOrDefault(emptyList())
-            } else {
-                emptyList()
+            val savedUserCams = ArrayList<RadarCamera>()
+            for (oldFile in listOf(prevDbFileV2, legacyDbFile)) {
+                if (oldFile.exists()) {
+                    runCatching {
+                        parseJsonArray(oldFile.readText(Charsets.UTF_8))
+                            .filter { it.source == "user" }
+                    }.getOrNull()?.let { savedUserCams.addAll(it) }
+                }
             }
-            (legacyUsers + assetsList).also { saveToDisk(it) }
+            (savedUserCams.distinctBy { it.id } + assetsList).also { saveToDisk(it) }
         }
         _cameras.value = list
     }

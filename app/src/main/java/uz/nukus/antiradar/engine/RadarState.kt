@@ -29,6 +29,7 @@ data class RadarUiState(
     val hasBearing: Boolean = false,
     val latitude: Double = 42.4619,
     val longitude: Double = 59.6166,
+    val detectedRegion: String = "Nukus",
     val activeAlert: RadarAlert? = null,
     val cameraCount: Int = 0,
     val isOverlayActive: Boolean = false,
@@ -36,7 +37,8 @@ data class RadarUiState(
     val tripDistanceMeters: Double = 0.0,
     val maxSpeedKmh: Int = 0,
     val avgSpeedKmh: Int = 0,
-    val camerasAlertedCount: Int = 0
+    val camerasAlertedCount: Int = 0,
+    val overspeedEventsCount: Int = 0
 )
 
 object RadarStateHolder {

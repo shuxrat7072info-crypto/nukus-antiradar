@@ -51,11 +51,18 @@ object AppStrings {
         AppLanguage.EN -> "Cameras"
     }
 
-    fun statusHeader(l: AppLanguage, running: Boolean, total: Int) = when (l) {
-        AppLanguage.UZ -> if (running) "Faol • O'zbekiston ($total ta)" else "O'chiq • O'zbekiston ($total ta)"
-        AppLanguage.KAA -> if (running) "Aktiv • Ózbekstan ($total)" else "Óshirilgen • Ózbekstan ($total)"
-        AppLanguage.RU -> if (running) "Активен • Узбекистан ($total)" else "Выключен • Узбекистан ($total)"
-        AppLanguage.EN -> if (running) "Active • Uzbekistan ($total)" else "Stopped • Uzbekistan ($total)"
+    fun tabReports(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Hisobot"
+        AppLanguage.KAA -> "Esabat"
+        AppLanguage.RU -> "Отчёты"
+        AppLanguage.EN -> "Reports"
+    }
+
+    fun statusHeader(l: AppLanguage, running: Boolean, total: Int, region: String = "O'zbekiston") = when (l) {
+        AppLanguage.UZ -> if (running) "Faol • $region ($total)" else "O'chiq • $region ($total)"
+        AppLanguage.KAA -> if (running) "Aktiv • $region ($total)" else "Óshirilgen • $region ($total)"
+        AppLanguage.RU -> if (running) "Активен • $region ($total)" else "Выключен • $region ($total)"
+        AppLanguage.EN -> if (running) "Active • $region ($total)" else "Stopped • $region ($total)"
     }
 
     fun gpsOff(l: AppLanguage) = when (l) {
@@ -442,17 +449,31 @@ object AppStrings {
         AppLanguage.EN -> if (on) "Auto-Follow: ON" else "Auto-Follow: OFF"
     }
 
-    fun regionBtn(l: AppLanguage, regionName: String) = when (l) {
-        AppLanguage.UZ -> "Hudud: $regionName ▾"
-        AppLanguage.KAA -> "Aymaq: $regionName ▾"
-        AppLanguage.RU -> "Регион: $regionName ▾"
-        AppLanguage.EN -> "Region: $regionName ▾"
+    fun autoStartSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Avto-start (Zaryad): ON" else "Avto-start (Zaryad): OFF"
+        AppLanguage.KAA -> if (on) "Avto-start: ON" else "Avto-start: OFF"
+        AppLanguage.RU -> if (on) "Авто-старт (Заряд): ВКЛ" else "Авто-старт (Заряд): ВЫКЛ"
+        AppLanguage.EN -> if (on) "Auto-start (Power): ON" else "Auto-start (Power): OFF"
     }
 
-    fun mapZoomHint(l: AppLanguage, count: Int) = when (l) {
-        AppLanguage.UZ -> "Ko'rinmoqda: $count ta • Uzoq bosing → qo'shish"
-        AppLanguage.KAA -> "Kórinbekte: $count • Uzaq basıń → qosıw"
-        AppLanguage.RU -> "Видно: $count • Долгое нажатие → добавить"
-        AppLanguage.EN -> "Visible: $count • Long press → add"
+    fun telegramSetting(l: AppLanguage, configured: Boolean) = when (l) {
+        AppLanguage.UZ -> if (configured) "Telegram guruh: Ulangan" else "Telegram guruh: Sozlash"
+        AppLanguage.KAA -> if (configured) "Telegram topar: Qosılǵan" else "Telegram topar: Sazlaw"
+        AppLanguage.RU -> if (configured) "Telegram группа: Вкл" else "Telegram группа: Настр."
+        AppLanguage.EN -> if (configured) "Telegram Group: Ready" else "Telegram Group: Setup"
+    }
+
+    fun geminiSetting(l: AppLanguage, configured: Boolean) = when (l) {
+        AppLanguage.UZ -> if (configured) "Gemini AI: Ulangan" else "Gemini AI: Kalit kiritish"
+        AppLanguage.KAA -> if (configured) "Gemini AI: Qosılǵan" else "Gemini AI: Gilt kiritiw"
+        AppLanguage.RU -> if (configured) "Gemini AI: Подключен" else "Gemini AI: Указать ключ"
+        AppLanguage.EN -> if (configured) "Gemini AI: Connected" else "Gemini AI: Set API Key"
+    }
+
+    fun mapZoomHint(l: AppLanguage, totalCameras: Int) = when (l) {
+        AppLanguage.UZ -> "Bazada: $totalCameras ta • Uzoq bosing → qo'shish"
+        AppLanguage.KAA -> "Bazada: $totalCameras • Uzaq basıń → qosıw"
+        AppLanguage.RU -> "В базе: $totalCameras • Удержание → добавить"
+        AppLanguage.EN -> "Database: $totalCameras • Long press → add"
     }
 }

@@ -67,6 +67,10 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_ROTATE_MAP, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_ROTATE_MAP, value).apply()
 
+    var mapTilt3d: Boolean
+        get() = prefs.getBoolean(KEY_MAP_TILT_3D, true)
+        set(value) = prefs.edit().putBoolean(KEY_MAP_TILT_3D, value).apply()
+
     var keepScreenOn: Boolean
         get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true)
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
@@ -83,6 +87,10 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUDIO_FOCUS, true)
         set(value) = prefs.edit().putBoolean(KEY_AUDIO_FOCUS, value).apply()
 
+    var autoStartOnPower: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_START_POWER, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_START_POWER, value).apply()
+
     var appLanguage: AppLanguage
         get() = AppLanguage.fromCode(prefs.getString(KEY_APP_LANG, AppLanguage.UZ.code))
         set(value) = prefs.edit().putString(KEY_APP_LANG, value.code).apply()
@@ -90,6 +98,27 @@ class RadarSettings(context: Context) {
     var voiceLanguage: VoiceLanguage
         get() = VoiceLanguage.fromCode(prefs.getString(KEY_VOICE_LANG, VoiceLanguage.AUTO.code))
         set(value) = prefs.edit().putString(KEY_VOICE_LANG, value.code).apply()
+
+    var telegramBotToken: String
+        get() = prefs.getString(KEY_TG_BOT_TOKEN, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_TG_BOT_TOKEN, value.trim()).apply()
+
+    var telegramChatId: String
+        get() = prefs.getString(KEY_TG_CHAT_ID, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_TG_CHAT_ID, value.trim()).apply()
+
+    var telegramAutoSendTrip: Boolean
+        get() = prefs.getBoolean(KEY_TG_AUTO_TRIP, false)
+        set(value) = prefs.edit().putBoolean(KEY_TG_AUTO_TRIP, value).apply()
+
+    var geminiApiKey: String
+        get() = prefs.getString(KEY_GEMINI_API_KEY, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_GEMINI_API_KEY, value.trim()).apply()
+
+    var geminiModel: String
+        get() = prefs.getString(KEY_GEMINI_MODEL, "gemini-2.5-flash")?.trim().orEmpty()
+            .ifBlank { "gemini-2.5-flash" }
+        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value.trim()).apply()
 
     companion object {
         private const val KEY_ALERT_DISTANCE = "alert_distance_m"
@@ -99,11 +128,18 @@ class RadarSettings(context: Context) {
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_AUTO_ROTATE_MAP = "auto_rotate_map"
+        private const val KEY_MAP_TILT_3D = "map_tilt_3d"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         private const val KEY_HIGHWAY_MODE_AUTO = "highway_mode_auto"
         private const val KEY_HUD_MIRROR_MODE = "hud_mirror_mode"
         private const val KEY_AUDIO_FOCUS = "audio_focus_enabled"
+        private const val KEY_AUTO_START_POWER = "auto_start_on_power"
         private const val KEY_APP_LANG = "app_language"
         private const val KEY_VOICE_LANG = "voice_language"
+        private const val KEY_TG_BOT_TOKEN = "tg_bot_token"
+        private const val KEY_TG_CHAT_ID = "tg_chat_id"
+        private const val KEY_TG_AUTO_TRIP = "tg_auto_send_trip"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_GEMINI_MODEL = "gemini_model"
     }
 }
