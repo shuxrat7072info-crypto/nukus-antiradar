@@ -1,16 +1,19 @@
 package uz.nukus.antiradar
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.DatePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
@@ -24,6 +27,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -88,6 +92,7 @@ import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.engine.LocationHelper
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.engine.RadarUiState
+import uz.nukus.antiradar.integration.ReportImageGenerator
 import uz.nukus.antiradar.integration.TelegramReporter
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
@@ -98,12 +103,15 @@ import uz.nukus.antiradar.navigation.NavRoute
 import uz.nukus.antiradar.navigation.PlaceResult
 import uz.nukus.antiradar.navigation.RouteEngine
 import uz.nukus.antiradar.navigation.SavedPlacesRepository
+import uz.nukus.antiradar.navigation.TravelMode
 import uz.nukus.antiradar.service.RadarService
 import uz.nukus.antiradar.ui.CameraAdapter
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity() {
 
@@ -134,8 +142,11 @@ class MainActivity : AppCompatActivity() {
     private var customFromMs = 0L
     private var customToMs = 0L
     private var latestReport: PeriodReportSummary? = null
+    private var latestReportPngFile: File? = null
     private var latestAiText: String? = null
     private var isDownloadingOffline = false
+    private var selectedTravelMode = TravelMode.DRIVING
+    private var isDraggingDestFlag = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -277,7 +288,12 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             } else if (showReports) {
-                refreshReportsView()
+                if (RadarStateHolder.state.value.isRunning) {
+                    sendServiceAction(RadarService.ACTION_FLUSH_REPORT)
+                    Handler(Looper.getMainLooper()).postDelayed({ refreshReportsView() }, 200L)
+                } else {
+                    refreshReportsView()
+                }
             }
             true
         }
@@ -414,6 +430,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        setupDestinationFlagDrag()
         updateRotateButtonLabel()
         updateTilt3dButtonLabel()
 
@@ -470,6 +487,19 @@ class MainActivity : AppCompatActivity() {
             if (work != null) startNavigationTo(work) else showPlaceSearchDialog(assignMode = "WORK")
         }
         binding.btnStopRoute.setOnClickListener { ActiveRouteHolder.clear() }
+        binding.btnNavTravelMode.setOnClickListener {
+            val modes = TravelMode.entries
+            val nextIdx = (modes.indexOf(selectedTravelMode) + 1) % modes.size
+            selectedTravelMode = modes[nextIdx]
+            val route = ActiveRouteHolder.state.value.route ?: return@setOnClickListener
+            val place = PlaceResult(
+                name = route.destinationName,
+                subtitle = String.format(Locale.US, "%.5f, %.5f", route.destLat, route.destLon),
+                lat = route.destLat,
+                lon = route.destLon
+            )
+            startNavigationTo(place, selectedTravelMode)
+        }
         binding.btnOpenYandex.setOnClickListener {
             val route = ActiveRouteHolder.state.value.route
             val target = mapLibreMap?.cameraPosition?.target
@@ -588,6 +618,89 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+        if (style.getImage(ICON_DEST_FLAG) == null) {
+            style.addImage(ICON_DEST_FLAG, createDestFlagBitmap())
+        }
+        if (style.getSource(SRC_DEST_FLAG) == null) {
+            style.addSource(GeoJsonSource(SRC_DEST_FLAG))
+        }
+        if (style.getLayer(LAYER_DEST_FLAG) == null) {
+            style.addLayer(
+                SymbolLayer(LAYER_DEST_FLAG, SRC_DEST_FLAG).withProperties(
+                    PropertyFactory.iconImage(ICON_DEST_FLAG),
+                    PropertyFactory.iconSize(1.05f),
+                    PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true)
+                )
+            )
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupDestinationFlagDrag() {
+        binding.mapView.setOnTouchListener { _, event ->
+            val route = ActiveRouteHolder.state.value.route ?: return@setOnTouchListener false
+            val map = mapLibreMap ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val destScreen = map.projection.toScreenLocation(LatLng(route.destLat, route.destLon))
+                    val distPx = hypot(event.x - destScreen.x, event.y - destScreen.y)
+                    if (distPx <= 95f) {
+                        isDraggingDestFlag = true
+                        Toast.makeText(
+                            this,
+                            "Bayroqchani barmoq bilan suring...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isDraggingDestFlag) return@setOnTouchListener false
+                    val newLatLng = map.projection.fromScreenLocation(PointF(event.x, event.y))
+                    updateDestFlagOnMap(newLatLng.latitude, newLatLng.longitude)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!isDraggingDestFlag) return@setOnTouchListener false
+                    isDraggingDestFlag = false
+                    val finalLatLng = map.projection.fromScreenLocation(PointF(event.x, event.y))
+                    val reg = GeoUtils.detectRegionName(
+                        finalLatLng.latitude,
+                        finalLatLng.longitude,
+                        settings.appLanguage.code
+                    )
+                    val place = PlaceResult(
+                        name = "Belgilangan nuqta ($reg)",
+                        subtitle = String.format(
+                            Locale.US,
+                            "%.5f, %.5f",
+                            finalLatLng.latitude,
+                            finalLatLng.longitude
+                        ),
+                        lat = finalLatLng.latitude,
+                        lon = finalLatLng.longitude
+                    )
+                    startNavigationTo(place, route.travelMode, recenterCamera = false)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun updateDestFlagOnMap(lat: Double?, lon: Double?) {
+        val style = mapLibreMap?.style ?: return
+        val src = style.getSourceAs<GeoJsonSource>(SRC_DEST_FLAG) ?: return
+        if (lat == null || lon == null) {
+            src.setGeoJson(FeatureCollection.fromFeatures(emptyArray()))
+        } else {
+            val feature = Feature.fromGeometry(Point.fromLngLat(lon, lat))
+            src.setGeoJson(FeatureCollection.fromFeature(feature))
+        }
     }
 
     private fun syncCameraSourceToMap() {
@@ -654,6 +767,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnConfigTelegram.setOnClickListener { showTelegramSetupDialog() }
+        binding.btnSaveReportPng.setOnClickListener {
+            val rep = latestReport ?: buildCurrentReport().first
+            val title = periodTitle(selectedReportMode)
+            lifecycleScope.launch {
+                val file = withContext(Dispatchers.IO) {
+                    ReportImageGenerator.writeReportPngToCache(
+                        this@MainActivity,
+                        rep,
+                        title,
+                        settings.appLanguage
+                    )
+                }
+                latestReportPngFile = file
+                val saveRes = withContext(Dispatchers.IO) {
+                    ReportImageGenerator.savePngToGallery(this@MainActivity, file)
+                }
+                saveRes.onSuccess {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Hisobot rasmi Pictures/UZAntiradar papkasiga PNG sifatida saqlandi!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Saqlash xatosi: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         binding.btnSendTelegram.setOnClickListener {
             val report = latestReport ?: buildCurrentReport().first
             val title = periodTitle(selectedReportMode)
@@ -663,20 +803,37 @@ class MainActivity : AppCompatActivity() {
             }
             binding.btnSendTelegram.isEnabled = false
             lifecycleScope.launch {
+                val pngFile = withContext(Dispatchers.IO) {
+                    ReportImageGenerator.writeReportPngToCache(
+                        this@MainActivity,
+                        report,
+                        title,
+                        settings.appLanguage
+                    )
+                }
+                latestReportPngFile = pngFile
                 val html = TelegramReporter.formatPeriodReport(
                     report = report,
                     periodTitle = title,
                     aiNote = latestAiText,
                     lang = settings.appLanguage
                 )
-                val res = TelegramReporter.sendMessage(
+                val res = TelegramReporter.sendPhoto(
                     settings.telegramBotToken,
                     settings.telegramChatId,
+                    pngFile,
                     html
                 )
+                if (res.isSuccess && html.length > 1000) {
+                    TelegramReporter.sendMessage(
+                        settings.telegramBotToken,
+                        settings.telegramChatId,
+                        html
+                    )
+                }
                 binding.btnSendTelegram.isEnabled = true
                 res.onSuccess {
-                    Toast.makeText(this@MainActivity, "Telegram guruhga yuborildi!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Telegram guruhga PNG hisobot yuborildi!", Toast.LENGTH_SHORT).show()
                 }.onFailure { err ->
                     Toast.makeText(this@MainActivity, "${err.message}", Toast.LENGTH_LONG).show()
                 }
@@ -786,6 +943,7 @@ class MainActivity : AppCompatActivity() {
                 cal.set(Calendar.HOUR_OF_DAY, 0)
                 cal.set(Calendar.MINUTE, 0)
                 cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
                 cal.timeInMillis
             }
             ReportPeriodMode.MONTHLY -> {
@@ -793,6 +951,7 @@ class MainActivity : AppCompatActivity() {
                 cal.set(Calendar.HOUR_OF_DAY, 0)
                 cal.set(Calendar.MINUTE, 0)
                 cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
                 cal.timeInMillis
             }
             ReportPeriodMode.CUSTOM -> customFromMs
@@ -849,6 +1008,22 @@ class MainActivity : AppCompatActivity() {
                 rep.dailyBreakdown.joinToString("\n") { d ->
                     "• ${d.dayKey}: ${String.format(Locale.US, "%.1f", d.distanceKm)} km | ${d.durationMinutes} daq | max ${d.maxSpeedKmh} | 📷${d.camerasPassed} | 🚨${d.overspeeds}"
                 }
+            }
+            val title = periodTitle(selectedReportMode)
+            val pngFile = withContext(Dispatchers.IO) {
+                ReportImageGenerator.writeReportPngToCache(
+                    this@MainActivity,
+                    rep,
+                    title,
+                    settings.appLanguage
+                )
+            }
+            latestReportPngFile = pngFile
+            val chartBmp = withContext(Dispatchers.Default) {
+                BitmapFactory.decodeFile(pngFile.absolutePath)
+            }
+            if (chartBmp != null) {
+                binding.ivReportChart.setImageBitmap(chartBmp)
             }
         }
     }
@@ -1388,6 +1563,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvRepDetails.setTextColor(textSec)
         binding.tvRepDailyTitle.setTextColor(textPrim)
         binding.tvRepDailyList.setTextColor(textSec)
+        binding.tvRepChartTitle.setTextColor(textPrim)
         binding.tvAiTitle.setTextColor(textPrim)
         binding.tvAiResponse.setTextColor(textSec)
 
@@ -1397,6 +1573,7 @@ class MainActivity : AppCompatActivity() {
             binding.cardTripStats,
             binding.cardSettings,
             binding.cardReportSummary,
+            binding.cardReportChart,
             binding.cardReportDaily,
             binding.cardTelegram,
             binding.cardAi
@@ -1654,92 +1831,97 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createUserCursorBitmap(): Bitmap {
-        val size = 108
+        val size = 96
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
 
-        // Soft GPS accuracy halo (ContraCam style)
-        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2A4B5563")
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#441F6FEB")
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(cx, cy, 48f, haloPaint)
+        canvas.drawCircle(cx, cy, 42f, glowPaint)
 
-        // Car dimensions (pointing straight up = 0 deg bearing)
-        val carHalfW = 16f
-        val carTop = cy - 30f
-        val carBottom = cy + 30f
-
-        // Subtle drop shadow
+        val arrowPath = Path().apply {
+            moveTo(cx, 12f)
+            lineTo(size - 20f, size - 18f)
+            lineTo(cx, size - 32f)
+            lineTo(20f, size - 18f)
+            close()
+        }
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#55000000")
+            color = Color.parseColor("#66000000")
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(
-            cx - carHalfW,
-            carTop + 3f,
-            cx + carHalfW,
-            carBottom + 3f,
-            10f,
-            10f,
-            shadowPaint
-        )
+        canvas.save()
+        canvas.translate(0f, 4f)
+        canvas.drawPath(arrowPath, shadowPaint)
+        canvas.restore()
 
-        // Wheels (dark tires tucked into arches)
-        val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1F2937")
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5B82E")
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(cx - carHalfW - 2f, carTop + 9f, cx - carHalfW + 3f, carTop + 21f, 2f, 2f, wheelPaint)
-        canvas.drawRoundRect(cx + carHalfW - 3f, carTop + 9f, cx + carHalfW + 2f, carTop + 21f, 2f, 2f, wheelPaint)
-        canvas.drawRoundRect(cx - carHalfW - 2f, carBottom - 21f, cx - carHalfW + 3f, carBottom - 9f, 2f, 2f, wheelPaint)
-        canvas.drawRoundRect(cx + carHalfW - 3f, carBottom - 21f, cx + carHalfW + 2f, carBottom - 9f, 2f, 2f, wheelPaint)
-
-        // Car body (ContraCam coral/rose car silhouette)
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F5A3A3")
-            style = Paint.Style.FILL
-        }
-        val bodyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B91C1C")
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = 2.2f
+            strokeWidth = 5f
+            strokeJoin = Paint.Join.ROUND
         }
-        canvas.drawRoundRect(cx - carHalfW, carTop, cx + carHalfW, carBottom, 11f, 11f, bodyPaint)
-        canvas.drawRoundRect(cx - carHalfW, carTop, cx + carHalfW, carBottom, 11f, 11f, bodyStroke)
+        canvas.drawPath(arrowPath, fillPaint)
+        canvas.drawPath(arrowPath, strokePaint)
+        return bmp
+    }
 
-        // Cabin dark glass (front windshield + rear glass + side pillars)
-        val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1E293B")
+    private fun createDestFlagBitmap(): Bitmap {
+        val size = 104
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val poleX = size * 0.34f
+        val topY = 12f
+        val bottomY = size - 8f
+
+        // Ground shadow ring (grab target hint)
+        val targetRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#55EF4444")
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(cx - carHalfW + 3.5f, carTop + 14f, cx + carHalfW - 3.5f, carBottom - 10f, 6f, 6f, glassPaint)
+        canvas.drawCircle(poleX, bottomY - 4f, 16f, targetRing)
 
-        // Roof panel
-        val roofPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F9BCBC")
-            style = Paint.Style.FILL
+        // Flagpole
+        val polePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
         }
-        canvas.drawRoundRect(cx - carHalfW + 5f, carTop + 25f, cx + carHalfW - 5f, carBottom - 17f, 4f, 4f, roofPaint)
-
-        // Front headlights
-        val headlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FEF08A")
-            style = Paint.Style.FILL
+        canvas.drawLine(poleX, topY, poleX, bottomY - 4f, polePaint)
+        val poleInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1F2937")
+            strokeWidth = 3f
+            strokeCap = Paint.Cap.ROUND
         }
-        canvas.drawRoundRect(cx - carHalfW + 3f, carTop + 1.5f, cx - 5f, carTop + 5f, 2f, 2f, headlightPaint)
-        canvas.drawRoundRect(cx + 5f, carTop + 1.5f, cx + carHalfW - 3f, carTop + 5f, 2f, 2f, headlightPaint)
+        canvas.drawLine(poleX, topY + 1f, poleX, bottomY - 4f, poleInner)
 
-        // Rear taillights
-        val taillightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Waving red pennant flag
+        val flagPath = Path().apply {
+            moveTo(poleX + 2f, topY + 2f)
+            lineTo(size - 12f, topY + 20f)
+            lineTo(poleX + 2f, topY + 42f)
+            close()
+        }
+        val flagFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#EF4444")
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(cx - carHalfW + 3f, carBottom - 4f, cx - 6f, carBottom - 1.5f, 1.5f, 1.5f, taillightPaint)
-        canvas.drawRoundRect(cx + 6f, carBottom - 4f, cx + carHalfW - 3f, carBottom - 1.5f, 1.5f, 1.5f, taillightPaint)
-
+        val flagStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(flagPath, flagFill)
+        canvas.drawPath(flagPath, flagStroke)
         return bmp
     }
 
@@ -1791,21 +1973,23 @@ class MainActivity : AppCompatActivity() {
                 style?.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(
                     FeatureCollection.fromFeatures(emptyArray())
                 )
+                updateDestFlagOnMap(null, null)
             }
             return
         }
 
         binding.cardNavBanner.visibility = View.VISIBLE
+        binding.btnNavTravelMode.text = route.travelMode.emoji
         val lang = settings.appLanguage
         val step = route.steps.getOrNull(nav.currentStepIndex)
         if (step != null) {
             binding.tvNavArrow.text = AppStrings.turnArrow(step.maneuverType, step.modifier)
             binding.tvNavInstruction.text = AppStrings.maneuverAction(step.maneuverType, step.modifier, lang.code)
-            binding.tvNavRoad.text = step.roadName.ifBlank { route.destinationName }
+            binding.tvNavRoad.text = "${step.roadName.ifBlank { route.destinationName }} • Bayroqchani surish mumkin"
         } else {
             binding.tvNavArrow.text = "⬆"
             binding.tvNavInstruction.text = route.destinationName
-            binding.tvNavRoad.text = ""
+            binding.tvNavRoad.text = "Bayroqchani surish mumkin"
         }
         val distStr = if (nav.distanceToManeuverMeters >= 1000) {
             String.format(Locale.US, "%.1f km", nav.distanceToManeuverMeters / 1000.0)
@@ -1820,21 +2004,32 @@ class MainActivity : AppCompatActivity() {
             AppLanguage.EN -> "min"
             else -> "daq"
         }
-        binding.tvNavEta.text = "$remKm • ${nav.remainingMinutes} $minUnit • 📷 ${route.camerasOnRouteCount}"
+        binding.tvNavEta.text = "${route.travelMode.emoji} $remKm • ${nav.remainingMinutes} $minUnit • 📷 ${route.camerasOnRouteCount}"
 
         if (lastRenderedRouteRef !== route && style != null) {
             lastRenderedRouteRef = route
             val pts = route.points.map { Point.fromLngLat(it.longitude, it.latitude) }
             val line = LineString.fromLngLats(pts)
+            val routeColor = when (route.travelMode) {
+                TravelMode.WALKING -> Color.parseColor("#2EA043")
+                TravelMode.TRANSIT -> Color.parseColor("#A855F7")
+                TravelMode.DRIVING -> Color.parseColor("#1F6FEB")
+            }
+            (style.getLayer(LAYER_ROUTE) as? LineLayer)?.setProperties(
+                PropertyFactory.lineColor(routeColor)
+            )
             style.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(
                 FeatureCollection.fromFeature(Feature.fromGeometry(line))
             )
+            updateDestFlagOnMap(route.destLat, route.destLon)
         }
     }
 
     private fun showMapPointActionDialog(point: LatLon) {
         val actions = arrayOf(
-            "🧭 Shu yerga marshrut tuzish",
+            "🚗 Avtomobilda marshrut tuzish",
+            "🚶 Piyoda marshrut tuzish",
+            "🚌 Transportda marshrut tuzish",
             "📷 Shu yerga kamera qo'shish",
             "🏠 Uy sifatida saqlash",
             "💼 Ish sifatida saqlash"
@@ -1850,13 +2045,24 @@ class MainActivity : AppCompatActivity() {
                     lon = point.longitude
                 )
                 when (which) {
-                    0 -> startNavigationTo(place)
-                    1 -> showAddCameraDialog(point.latitude, point.longitude, -1.0)
+                    0 -> {
+                        selectedTravelMode = TravelMode.DRIVING
+                        startNavigationTo(place, TravelMode.DRIVING)
+                    }
+                    1 -> {
+                        selectedTravelMode = TravelMode.WALKING
+                        startNavigationTo(place, TravelMode.WALKING)
+                    }
                     2 -> {
+                        selectedTravelMode = TravelMode.TRANSIT
+                        startNavigationTo(place, TravelMode.TRANSIT)
+                    }
+                    3 -> showAddCameraDialog(point.latitude, point.longitude, -1.0)
+                    4 -> {
                         savedPlaces.setHome(place.copy(name = AppStrings.homeLabel(settings.appLanguage)))
                         Toast.makeText(this, "Uy manzili saqlandi", Toast.LENGTH_SHORT).show()
                     }
-                    3 -> {
+                    5 -> {
                         savedPlaces.setWork(place.copy(name = AppStrings.workLabel(settings.appLanguage)))
                         Toast.makeText(this, "Ish manzili saqlandi", Toast.LENGTH_SHORT).show()
                     }
@@ -1883,6 +2089,42 @@ class MainActivity : AppCompatActivity() {
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_blue))
             setPadding(4, 0, 4, 8)
         }
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = if (assignMode == null) View.VISIBLE else View.GONE
+            setPadding(0, 0, 0, 8)
+        }
+        val modeButtons = TravelMode.entries.map { mode ->
+            com.google.android.material.button.MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = "${mode.emoji} ${mode.label(settings.appLanguage.code)}"
+                textSize = 11f
+                maxLines = 1
+                setPadding(6, 0, 6, 0)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = 4
+                }
+            } to mode
+        }
+        fun refreshModeButtons() {
+            val activeBg = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.accent_blue))
+            val clearBg = ColorStateList.valueOf(Color.TRANSPARENT)
+            modeButtons.forEach { (btn, m) ->
+                btn.backgroundTintList = if (selectedTravelMode == m) activeBg else clearBg
+            }
+        }
+        modeButtons.forEach { (btn, m) ->
+            btn.setOnClickListener {
+                selectedTravelMode = m
+                refreshModeButtons()
+            }
+            modeRow.addView(btn)
+        }
+        refreshModeButtons()
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1928,6 +2170,7 @@ class MainActivity : AppCompatActivity() {
 
         val listView = android.widget.ListView(this)
         container.addView(regionInfoTv)
+        container.addView(modeRow)
         container.addView(inputRow)
         container.addView(btnRow)
         container.addView(
@@ -2085,7 +2328,7 @@ class MainActivity : AppCompatActivity() {
                     savedPlaces.setWork(picked)
                     Toast.makeText(this, "Ish saqlandi: ${picked.name}", Toast.LENGTH_SHORT).show()
                 }
-                else -> startNavigationTo(picked)
+                else -> startNavigationTo(picked, selectedTravelMode)
             }
             dialog.dismiss()
         }
@@ -2098,37 +2341,49 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun startNavigationTo(place: PlaceResult) {
+    private fun startNavigationTo(
+        place: PlaceResult,
+        travelMode: TravelMode = selectedTravelMode,
+        recenterCamera: Boolean = true
+    ) {
+        selectedTravelMode = travelMode
         savedPlaces.addRecent(place)
         val state = RadarStateHolder.state.value
         val target = mapLibreMap?.cameraPosition?.target
         val fromLat = if (state.hasGpsFix) state.latitude else (target?.latitude ?: NUKUS_LAT)
         val fromLon = if (state.hasGpsFix) state.longitude else (target?.longitude ?: NUKUS_LON)
 
-        Toast.makeText(this, "Marshrut tuzilmoqda...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this,
+            "${travelMode.emoji} ${travelMode.label(settings.appLanguage.code)} marshruti tuzilmoqda...",
+            Toast.LENGTH_SHORT
+        ).show()
         lifecycleScope.launch {
-            val res = RouteEngine.fetchDrivingRoute(
+            val res = RouteEngine.fetchRoute(
                 fromLat = fromLat,
                 fromLon = fromLon,
                 toLat = place.lat,
                 toLon = place.lon,
                 destName = place.name,
-                cameras = repository.cameras.value
+                cameras = repository.cameras.value,
+                travelMode = travelMode
             )
             res.onSuccess { route ->
                 val progress = RouteEngine.evaluateProgress(route, 0, fromLat, fromLon)
                 ActiveRouteHolder.update { progress }
                 binding.bottomNav.selectedItemId = R.id.nav_map
-                mapLibreMap?.animateCamera(
-                    CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder()
-                            .target(LatLng(fromLat, fromLon))
-                            .zoom(15.0)
-                            .tilt(if (settings.mapTilt3d) 42.0 else 0.0)
-                            .build()
-                    ),
-                    500
-                )
+                if (recenterCamera) {
+                    mapLibreMap?.animateCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(LatLng(fromLat, fromLon))
+                                .zoom(15.0)
+                                .tilt(if (settings.mapTilt3d) 42.0 else 0.0)
+                                .build()
+                        ),
+                        500
+                    )
+                }
                 if (!state.isRunning && hasLocationPermission()) {
                     startRadarService()
                 }
@@ -2487,5 +2742,8 @@ class MainActivity : AppCompatActivity() {
         private const val SRC_USER_CURSOR = "uz-user-cursor-source"
         private const val LAYER_USER_CURSOR = "uz-user-cursor-layer"
         private const val ICON_USER_CURSOR = "uz-user-cursor-icon"
+        private const val SRC_DEST_FLAG = "uz-dest-flag-source"
+        private const val LAYER_DEST_FLAG = "uz-dest-flag-layer"
+        private const val ICON_DEST_FLAG = "uz-dest-flag-icon"
     }
 }

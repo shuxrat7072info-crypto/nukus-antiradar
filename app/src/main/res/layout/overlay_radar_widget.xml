@@ -5,7 +5,7 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
-    <!-- Compact Floating HUD Card -->
+    <!-- Large Compact Floating HUD Card -->
     <LinearLayout
         android:id="@+id/overlayRoot"
         android:layout_width="wrap_content"
@@ -13,8 +13,8 @@
         android:background="@drawable/bg_overlay_card_safe"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="8dp">
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="12dp">
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -27,7 +27,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🚗"
-                android:textSize="12sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tvOverlaySpeed"
@@ -36,7 +36,7 @@
                 android:includeFontPadding="false"
                 android:text="0"
                 android:textColor="@color/text_primary"
-                android:textSize="26sp"
+                android:textSize="40sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -44,33 +44,33 @@
                 android:layout_height="wrap_content"
                 android:text="km/h"
                 android:textColor="@color/text_secondary"
-                android:textSize="10sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/overlayAlertBox"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="14dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <TextView
                 android:id="@+id/tvOverlayLimit"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:background="@drawable/bg_speed_sign"
                 android:gravity="center"
                 android:text="60"
                 android:textColor="#0D1117"
-                android:textSize="16sp"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
             <LinearLayout
-                android:layout_width="104dp"
+                android:layout_width="132dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
                 android:orientation="vertical">
 
                 <TextView
@@ -79,7 +79,7 @@
                     android:layout_height="wrap_content"
                     android:text="350 m"
                     android:textColor="@color/accent_amber"
-                    android:textSize="15sp"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -90,15 +90,15 @@
                     android:maxLines="1"
                     android:text="RADAR"
                     android:textColor="@color/text_secondary"
-                    android:textSize="10sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <ProgressBar
                     android:id="@+id/pbOverlayDistance"
                     style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="match_parent"
-                    android:layout_height="5dp"
-                    android:layout_marginTop="3dp"
+                    android:layout_height="7dp"
+                    android:layout_marginTop="4dp"
                     android:max="100"
                     android:progress="0"
                     android:progressTint="@color/accent_amber" />
@@ -108,30 +108,30 @@
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="12dp"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/btnOverlayMenuToggle"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:background="@drawable/bg_card_dark"
                 android:gravity="center"
                 android:text="⚡"
                 android:textColor="@color/accent_amber"
-                android:textSize="15sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/btnOverlayOpenApp"
-                android:layout_width="32dp"
-                android:layout_height="20dp"
-                android:layout_marginTop="4dp"
+                android:layout_width="42dp"
+                android:layout_height="26dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:text="↗"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -141,136 +141,136 @@
         android:id="@+id/overlayQuickMenu"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:background="@drawable/bg_overlay_card"
         android:gravity="center"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="8dp"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="10dp"
         android:visibility="gone">
 
         <LinearLayout
             android:id="@+id/btnQuickFixedCam"
-            android:layout_width="52dp"
+            android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_circle_btn"
                 android:gravity="center"
                 android:text="📸"
-                android:textSize="18sp" />
+                android:textSize="22sp" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="Radar"
                 android:textColor="@color/text_primary"
-                android:textSize="9sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnQuickPolice"
-            android:layout_width="52dp"
+            android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_circle_btn"
                 android:gravity="center"
                 android:text="👮"
-                android:textSize="18sp" />
+                android:textSize="22sp" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="YPX"
                 android:textColor="@color/text_primary"
-                android:textSize="9sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnQuickTripod"
-            android:layout_width="52dp"
+            android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_circle_btn"
                 android:gravity="center"
                 android:text="🎥"
-                android:textSize="18sp" />
+                android:textSize="22sp" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="Uchoyoq"
                 android:textColor="@color/text_primary"
-                android:textSize="9sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnQuickMute"
-            android:layout_width="52dp"
+            android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/tvQuickMuteIcon"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_circle_btn"
                 android:gravity="center"
                 android:text="🔊"
-                android:textSize="18sp" />
+                android:textSize="22sp" />
 
             <TextView
                 android:id="@+id/tvQuickMuteLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="Ovoz"
                 android:textColor="@color/text_primary"
-                android:textSize="9sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btnQuickPowerOff"
-            android:layout_width="52dp"
+            android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_circle_btn_danger"
                 android:gravity="center"
                 android:text="⏻"
                 android:textColor="@color/text_primary"
-                android:textSize="18sp"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="O'chirish"
                 android:textColor="@color/accent_red"
-                android:textSize="9sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
     </LinearLayout>

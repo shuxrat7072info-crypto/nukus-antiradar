@@ -47,6 +47,57 @@ object TelegramReporter {
             }
         }
 
+    suspend fun sendPhoto(
+        botToken: String,
+        chatId: String,
+        pngFile: java.io.File,
+        captionHtml: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = botToken.trim()
+            val cid = chatId.trim()
+            if (token.isEmpty() || cid.isEmpty()) {
+                error("Telegram Bot Token va Chat ID kiritilmagan")
+            }
+            val boundary = "----UZAntiradarBoundary${System.currentTimeMillis()}"
+            val url = URL("https://api.telegram.org/bot$token/sendPhoto")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 25000
+                doOutput = true
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+            conn.outputStream.use { rawOut ->
+                val out = java.io.DataOutputStream(rawOut)
+                fun writeField(name: String, value: String) {
+                    out.writeBytes("--$boundary\r\n")
+                    out.writeBytes("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+                    out.write(value.toByteArray(Charsets.UTF_8))
+                    out.writeBytes("\r\n")
+                }
+                writeField("chat_id", cid)
+                writeField("parse_mode", "HTML")
+                writeField("caption", captionHtml.take(1020))
+
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"photo\"; filename=\"${pngFile.name}\"\r\n")
+                out.writeBytes("Content-Type: image/png\r\n\r\n")
+                pngFile.inputStream().use { it.copyTo(out) }
+                out.writeBytes("\r\n--$boundary--\r\n")
+                out.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) {
+                val desc = runCatching { JSONObject(respText).optString("description") }.getOrNull()
+                error("Telegram PNG xatosi ($code): ${desc?.ifBlank { respText } ?: respText}")
+            }
+        }
+    }
+
     fun formatPeriodReport(
         report: PeriodReportSummary,
         periodTitle: String,

@@ -35,6 +35,24 @@ data class NavStep(
     val distanceMeters: Double
 )
 
+enum class TravelMode(
+    val osrmProfile: String,
+    val emoji: String,
+    val labelUz: String,
+    val labelRu: String,
+    val labelEn: String
+) {
+    DRIVING("driving", "🚗", "Avtomobil", "Автомобиль", "Car"),
+    WALKING("foot", "🚶", "Piyoda", "Пешком", "Walking"),
+    TRANSIT("transit", "🚌", "Transport", "Транспорт", "Transit");
+
+    fun label(langCode: String): String = when (langCode) {
+        "ru" -> labelRu
+        "en" -> labelEn
+        else -> labelUz
+    }
+}
+
 data class NavRoute(
     val destinationName: String,
     val destLat: Double,
@@ -43,7 +61,8 @@ data class NavRoute(
     val steps: List<NavStep>,
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
-    val camerasOnRouteCount: Int
+    val camerasOnRouteCount: Int,
+    val travelMode: TravelMode = TravelMode.DRIVING
 )
 
 data class ActiveNavState(
@@ -281,18 +300,60 @@ object RouteEngine {
         toLon: Double,
         destName: String,
         cameras: List<RadarCamera>
+    ): Result<NavRoute> = fetchRoute(
+        fromLat = fromLat,
+        fromLon = fromLon,
+        toLat = toLat,
+        toLon = toLon,
+        destName = destName,
+        cameras = cameras,
+        travelMode = TravelMode.DRIVING
+    )
+
+    suspend fun fetchRoute(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        destName: String,
+        cameras: List<RadarCamera>,
+        travelMode: TravelMode = TravelMode.DRIVING
     ): Result<NavRoute> = withContext(Dispatchers.IO) {
         runCatching {
-            val url =
-                "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat" +
-                    "?overview=full&geometries=geojson&steps=true"
-            val root = JSONObject(httpGet(url))
-            if (root.optString("code") != "Ok") {
-                error(root.optString("message", "Marshrut topilmadi"))
+            val urls = when (travelMode) {
+                TravelMode.WALKING -> listOf(
+                    "https://routing.openstreetmap.de/routed-foot/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true",
+                    "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true"
+                )
+                TravelMode.DRIVING, TravelMode.TRANSIT -> listOf(
+                    "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true"
+                )
             }
-            val routeObj = root.getJSONArray("routes").getJSONObject(0)
+
+            var root: JSONObject? = null
+            var usedFootServer = false
+            var lastError: Throwable? = null
+            for (u in urls) {
+                try {
+                    val candidate = JSONObject(httpGet(u))
+                    if (candidate.optString("code") == "Ok") {
+                        root = candidate
+                        usedFootServer = u.contains("routed-foot")
+                        break
+                    }
+                } catch (t: Throwable) {
+                    lastError = t
+                }
+            }
+            val validRoot = root ?: throw (lastError ?: IllegalStateException("Marshrut topilmadi"))
+            val routeObj = validRoot.getJSONArray("routes").getJSONObject(0)
             val totalDist = routeObj.getDouble("distance")
-            val totalDur = routeObj.getDouble("duration")
+            val rawDur = routeObj.getDouble("duration")
+            val totalDur = when (travelMode) {
+                TravelMode.WALKING -> if (usedFootServer) rawDur else (totalDist / 1.35).coerceAtLeast(30.0)
+                TravelMode.TRANSIT -> (totalDist / 5.8) + 180.0
+                TravelMode.DRIVING -> rawDur
+            }
 
             val coordsArr = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
             val points = ArrayList<LatLon>(coordsArr.length())
@@ -324,7 +385,7 @@ object RouteEngine {
                 }
             }
 
-            val camCount = countCamerasAlongRoute(points, cameras)
+            val camCount = if (travelMode == TravelMode.WALKING) 0 else countCamerasAlongRoute(points, cameras)
             NavRoute(
                 destinationName = destName,
                 destLat = toLat,
@@ -333,7 +394,8 @@ object RouteEngine {
                 steps = steps,
                 totalDistanceMeters = totalDist,
                 totalDurationSeconds = totalDur,
-                camerasOnRouteCount = camCount
+                camerasOnRouteCount = camCount,
+                travelMode = travelMode
             )
         }
     }

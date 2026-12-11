@@ -121,6 +121,9 @@ class RadarService : Service() {
                     )
                 }
             }
+            ACTION_FLUSH_REPORT -> {
+                flushSessionToDb()
+            }
             ACTION_SHOW_OVERLAY -> {
                 if (overlayController.canDraw()) {
                     overlayController.show()
@@ -180,15 +183,21 @@ class RadarService : Service() {
             return
         }
 
-        if (prev != null && location.accuracy <= 40f && location.hasSpeed() && location.speed >= 1.0f) {
+        var stepSpeedMs = if (location.hasSpeed()) location.speed else 0f
+        if (prev != null && location.accuracy <= 65f) {
             val stepM = GeoUtils.distanceMeters(prev.latitude, prev.longitude, location.latitude, location.longitude)
-            if (stepM in 3.0..250.0) {
+            val dtSec = ((location.time - prev.time) / 1000.0).coerceAtLeast(0.5)
+            val impliedMs = (stepM / dtSec).toFloat()
+            if (stepSpeedMs <= 0.1f && stepM >= 8.0 && impliedMs <= 72f) {
+                stepSpeedMs = impliedMs
+            }
+            if (stepM in 3.0..350.0 && (stepSpeedMs >= 0.8f || stepM >= 12.0)) {
                 tripDistanceMeters += stepM
             }
         }
         lastLocation = location
 
-        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt() else 0
+        val speedKmh = (stepSpeedMs * 3.6f).roundToInt().coerceIn(0, 260)
         val bearing = if (location.hasBearing()) location.bearing else -1f
 
         if (speedKmh > maxSpeedKmh && speedKmh <= 260) {
@@ -239,6 +248,8 @@ class RadarService : Service() {
                     regionName = regionName,
                     nowMs = nowMs
                 )
+                flushSessionToDb(regionName, avgSpeed)
+                lastSessionFlushMs = nowMs
             }
 
             if (alert.shouldTriggerSound) {
@@ -255,7 +266,7 @@ class RadarService : Service() {
 
         evaluateActiveRoute(location.latitude, location.longitude)
 
-        if (nowMs - lastSessionFlushMs >= 15_000L) {
+        if (nowMs - lastSessionFlushMs >= 5_000L) {
             lastSessionFlushMs = nowMs
             flushSessionToDb(regionName, avgSpeed)
         }
@@ -529,6 +540,11 @@ class RadarService : Service() {
         nm.createNotificationChannel(channel)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        flushSessionToDb()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         flushSessionToDb()
         serviceScope.cancel()
@@ -550,5 +566,6 @@ class RadarService : Service() {
         const val ACTION_SHOW_OVERLAY = "uz.nukus.antiradar.SHOW_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "uz.nukus.antiradar.HIDE_OVERLAY"
         const val ACTION_RESET_TRIP = "uz.nukus.antiradar.RESET_TRIP"
+        const val ACTION_FLUSH_REPORT = "uz.nukus.antiradar.FLUSH_REPORT"
     }
 }

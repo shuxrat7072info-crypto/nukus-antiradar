@@ -164,6 +164,7 @@ class TripReportRepository private constructor(context: Context) :
         var totalOverspeeds = 0
         val regionCounts = HashMap<String, Int>()
         val dayMap = LinkedHashMap<String, DailyBreakdown>()
+        val dayDurSecMap = HashMap<String, Long>()
 
         db.rawQuery(
             """
@@ -171,7 +172,7 @@ class TripReportRepository private constructor(context: Context) :
                    cameras_passed, overspeed_count, region_name
             FROM trip_sessions
             WHERE started_at >= ? AND started_at <= ?
-              AND (distance_meters >= 30 OR duration_sec >= 15 OR cameras_passed > 0)
+              AND (distance_meters >= 10 OR duration_sec >= 5 OR cameras_passed > 0)
             ORDER BY started_at DESC
             """.trimIndent(),
             arrayOf(fromMs.toString(), toMs.toString())
@@ -179,31 +180,33 @@ class TripReportRepository private constructor(context: Context) :
             while (c.moveToNext()) {
                 val day = c.getString(0)
                 val distM = c.getDouble(1)
-                val durS = c.getLong(2)
-                val maxSp = c.getInt(3)
-                val avgSp = c.getInt(4)
-                val cams = c.getInt(5)
-                val overs = c.getInt(6)
+                val durS = c.getLong(2).coerceAtLeast(0L)
+                val maxSp = c.getInt(3).coerceIn(0, 260)
+                val avgSp = c.getInt(4).coerceIn(0, 260)
+                val cams = c.getInt(5).coerceAtLeast(0)
+                val overs = c.getInt(6).coerceAtLeast(0)
                 val reg = c.getString(7)
 
                 tripCount++
                 totalMeters += distM
                 totalDurSec += durS
                 if (maxSp > maxSpeed) maxSpeed = maxSp
-                if (avgSp > 0 && durS > 0) {
-                    weightedAvgSum += avgSp * durS
-                    weightedDurSum += durS
+                if (avgSp > 0) {
+                    val weight = durS.coerceAtLeast(1L)
+                    weightedAvgSum += avgSp * weight
+                    weightedDurSum += weight
                 }
                 totalCameras += cams
                 totalOverspeeds += overs
                 regionCounts[reg] = (regionCounts[reg] ?: 0) + 1
+                dayDurSecMap[day] = (dayDurSecMap[day] ?: 0L) + durS
 
                 val existing = dayMap[day]
                 dayMap[day] = if (existing == null) {
                     DailyBreakdown(
                         dayKey = day,
                         distanceKm = distM / 1000.0,
-                        durationMinutes = (durS / 60L).toInt(),
+                        durationMinutes = 0,
                         trips = 1,
                         maxSpeedKmh = maxSp,
                         camerasPassed = cams,
@@ -212,7 +215,6 @@ class TripReportRepository private constructor(context: Context) :
                 } else {
                     existing.copy(
                         distanceKm = existing.distanceKm + distM / 1000.0,
-                        durationMinutes = existing.durationMinutes + (durS / 60L).toInt(),
                         trips = existing.trips + 1,
                         maxSpeedKmh = maxOf(existing.maxSpeedKmh, maxSp),
                         camerasPassed = existing.camerasPassed + cams,
@@ -221,6 +223,30 @@ class TripReportRepository private constructor(context: Context) :
                 }
             }
         }
+
+        val finalizedDays = dayMap.values.map { d ->
+            val sec = dayDurSecMap[d.dayKey] ?: 0L
+            val mins = if (sec in 10..59) 1 else (sec / 60L).toInt()
+            d.copy(durationMinutes = mins)
+        }
+
+        var eventTotal = 0
+        var eventOverspeeds = 0
+        db.rawQuery(
+            """
+            SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_overspeed = 1 THEN 1 ELSE 0 END), 0)
+            FROM radar_events
+            WHERE timestamp_ms >= ? AND timestamp_ms <= ?
+            """.trimIndent(),
+            arrayOf(fromMs.toString(), toMs.toString())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                eventTotal = c.getInt(0)
+                eventOverspeeds = c.getInt(1)
+            }
+        }
+        totalCameras = maxOf(totalCameras, eventTotal)
+        totalOverspeeds = maxOf(totalOverspeeds, eventOverspeeds)
 
         val overspeedList = ArrayList<String>()
         db.rawQuery(
@@ -242,20 +268,21 @@ class TripReportRepository private constructor(context: Context) :
         val topRegion = regionCounts.maxByOrNull { it.value }?.key ?: "O'zbekiston"
         val penalty = (totalOverspeeds * 8) + if (maxSpeed > 130) 10 else 0
         val score = (100 - penalty).coerceIn(15, 100)
+        val totalMinutes = if (totalDurSec in 10..59) 1 else (totalDurSec / 60L).toInt()
 
         return PeriodReportSummary(
             fromMs = fromMs,
             toMs = toMs,
             tripCount = tripCount,
             totalDistanceKm = totalMeters / 1000.0,
-            totalDurationMinutes = (totalDurSec / 60L).toInt(),
+            totalDurationMinutes = totalMinutes,
             maxSpeedKmh = maxSpeed,
             avgSpeedKmh = avgSpeed,
             totalCamerasPassed = totalCameras,
             totalOverspeeds = totalOverspeeds,
             safetyScore = score,
             topRegion = topRegion,
-            dailyBreakdown = dayMap.values.toList(),
+            dailyBreakdown = finalizedDays,
             overspeedCameraNames = overspeedList
         )
     }
