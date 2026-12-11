@@ -102,13 +102,13 @@ class RadarDetector {
                         }
                     }
                     BeamDirection.BOTH -> {
-                        if (dist > 60.0 && approachAngleDiff > 60.0) continue
+                        if (dist > 60.0 && approachAngleDiff > 65.0) continue
                     }
                     BeamDirection.FRONT -> {
-                        if (dist > 60.0 && approachAngleDiff > 60.0) continue
+                        if (dist > 60.0 && approachAngleDiff > 65.0) continue
                         if (camera.bearing >= 0.0 && dist > 60.0) {
                             val camAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), camera.bearing)
-                            if (camAngleDiff > 65.0) continue
+                            if (camAngleDiff > 75.0) continue
                         }
                     }
                 }

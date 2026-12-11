@@ -123,14 +123,32 @@
                     android:padding="12dp"
                     android:visibility="gone">
 
-                    <TextView
-                        android:id="@+id/tvPermissionBannerTitle"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Fonda ishlash uchun ruxsat kerak"
-                        android:textColor="@color/accent_amber"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvPermissionBannerTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Fonda ishlash uchun ruxsat kerak"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnDismissBanner"
+                            android:layout_width="28dp"
+                            android:layout_height="24dp"
+                            android:gravity="center"
+                            android:text="✕"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvPermissionBannerBody"
@@ -220,6 +238,60 @@
                         android:text="km/soat • Shahar (550m)"
                         android:textColor="@color/text_secondary"
                         android:textSize="14sp" />
+
+                    <!-- ContraCam-style Quick Profile Selector -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="16dp">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnProfileCity"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="6dp"
+                            android:text="Shahar"
+                            android:textSize="11sp"
+                            app:cornerRadius="16dp"
+                            app:strokeColor="@color/divider_dark" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnProfileHighway"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="6dp"
+                            android:text="Trassa"
+                            android:textSize="11sp"
+                            app:cornerRadius="16dp"
+                            app:strokeColor="@color/divider_dark" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnProfileQuiet"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="6dp"
+                            android:text="Sokin"
+                            android:textSize="11sp"
+                            app:cornerRadius="16dp"
+                            app:strokeColor="@color/divider_dark" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- Active Camera Alert Card -->
@@ -618,6 +690,46 @@
                         android:textSize="18sp"
                         android:textStyle="bold" />
                 </LinearLayout>
+            </LinearLayout>
+
+            <!-- ContraCam-style Quick Mute & Street Pill on Map -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|start"
+                android:layout_marginStart="12dp"
+                android:layout_marginBottom="82dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnMapMute"
+                    android:layout_width="42dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="@color/surface_dark"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="0dp"
+                    android:text="🔊"
+                    android:textSize="15sp"
+                    app:cornerRadius="18dp" />
+
+                <TextView
+                    android:id="@+id/tvMapStreetPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_overlay_card"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:maxWidth="190dp"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="6dp"
+                    android:text="Nukus"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <!-- Bottom-Left Mini-Speedometer & Radar HUD -->
@@ -1437,6 +1549,30 @@
                         android:paddingVertical="4dp"
                         android:text="Fon ruxsatnomalari"
                         android:textColor="@color/accent_amber"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/divider_dark" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnSafetyRemindersSetting"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="36dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="4dp"
+                        android:text="Kamar / 2s charchoq eslatmasi: ON"
+                        android:textColor="@color/text_primary"
                         android:textSize="11sp"
                         app:strokeColor="@color/divider_dark" />
                 </LinearLayout>

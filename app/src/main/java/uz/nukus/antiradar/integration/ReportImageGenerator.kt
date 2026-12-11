@@ -250,9 +250,14 @@ object ReportImageGenerator {
         }
         val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (report.overspeedCameraNames.isEmpty()) Color.parseColor("#2EA043") else Color.parseColor("#F85149")
-            textSize = 25f
+            textSize = 24f
         }
-        canvas.drawText(footTitle.take(74), 70f, footTop + 68f, footPaint)
+        val maxFootW = w - 140f
+        var measuredTitle = footTitle
+        while (footPaint.measureText(measuredTitle) > maxFootW && measuredTitle.length > 10) {
+            measuredTitle = measuredTitle.dropLast(4) + "..."
+        }
+        canvas.drawText(measuredTitle, 70f, footTop + 68f, footPaint)
 
         val genTime = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US).format(Date())
         canvas.drawText("Yaratildi: $genTime • UZ Antiradar", 70f, footTop + 126f, subPaint)

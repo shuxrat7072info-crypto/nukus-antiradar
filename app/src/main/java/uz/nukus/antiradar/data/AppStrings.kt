@@ -542,6 +542,13 @@ object AppStrings {
         AppLanguage.EN -> "Unrestricted Battery"
     }
 
+    fun safetyRemindersSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Kamar / 2s charchoq: ON" else "Kamar / 2s charchoq: OFF"
+        AppLanguage.KAA -> if (on) "Qayıs / 2s sharshaw: ON" else "Qayıs / 2s sharshaw: OFF"
+        AppLanguage.RU -> if (on) "Ремень / 2ч отдых: ВКЛ" else "Ремень / 2ч отдых: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Seatbelt / 2h rest: ON" else "Seatbelt / 2h rest: OFF"
+    }
+
     fun telegramSetting(l: AppLanguage, configured: Boolean) = when (l) {
         AppLanguage.UZ -> if (configured) "Telegram guruh: Ulangan" else "Telegram guruh: Sozlash"
         AppLanguage.KAA -> if (configured) "Telegram topar: Qosılǵan" else "Telegram topar: Sazlaw"

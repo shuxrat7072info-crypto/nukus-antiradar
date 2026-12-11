@@ -1,12 +1,16 @@
 package uz.nukus.antiradar.data
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import uz.nukus.antiradar.model.BeamDirection
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
 import java.io.File
@@ -18,11 +22,14 @@ class CameraRepository private constructor(private val context: Context) {
     private val dbFile = File(context.filesDir, "uz_cameras_local_v3.json")
     private val prevDbFileV2 = File(context.filesDir, "uz_cameras_local_v2.json")
     private val legacyDbFile = File(context.filesDir, "nukus_cameras_local.json")
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _cameras = MutableStateFlow<List<RadarCamera>>(emptyList())
     val cameras: StateFlow<List<RadarCamera>> = _cameras.asStateFlow()
 
     init {
-        loadCameras()
+        ioScope.launch {
+            loadCameras()
+        }
     }
 
     @Synchronized
@@ -83,7 +90,8 @@ class CameraRepository private constructor(private val context: Context) {
         speedLimit: Int,
         bearing: Double,
         type: CameraType,
-        name: String
+        name: String,
+        beamDirection: BeamDirection = BeamDirection.FRONT
     ): RadarCamera {
         val newCamera = RadarCamera(
             id = "user_${System.currentTimeMillis()}",
@@ -93,26 +101,28 @@ class CameraRepository private constructor(private val context: Context) {
             bearing = bearing,
             type = type,
             name = name.ifBlank { type.labelUz },
-            source = "user"
+            source = "user",
+            beamDirection = beamDirection
         )
         val updated = listOf(newCamera) + _cameras.value
-        saveToDisk(updated)
         _cameras.value = updated
+        ioScope.launch { saveToDisk(updated) }
         return newCamera
     }
 
     @Synchronized
     fun deleteCamera(id: String) {
         val updated = _cameras.value.filterNot { it.id == id }
-        saveToDisk(updated)
         _cameras.value = updated
+        ioScope.launch { saveToDisk(updated) }
     }
 
-    @Synchronized
     fun resetToDefault() {
-        val defaults = loadFromAssets()
-        saveToDisk(defaults)
-        _cameras.value = defaults
+        ioScope.launch {
+            val defaults = loadFromAssets()
+            saveToDisk(defaults)
+            _cameras.value = defaults
+        }
     }
 
     suspend fun syncFromRemote(url: String = DEFAULT_OTA_URL): Result<Int> = withContext(Dispatchers.IO) {

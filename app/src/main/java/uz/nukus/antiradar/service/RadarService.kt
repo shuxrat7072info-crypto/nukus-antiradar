@@ -10,7 +10,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -48,6 +50,7 @@ class RadarService : Service() {
     private lateinit var overlayController: OverlayController
     private val detector = RadarDetector()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var lastLocation: Location? = null
     private var tripDistanceMeters = 0.0
@@ -55,6 +58,12 @@ class RadarService : Service() {
     private var speedSampleSum = 0L
     private var speedSampleCount = 0
     private var overspeedEventsCount = 0
+
+    private var seatbeltRemindedThisTrip = false
+    private var driveActiveAccumMs = 0L
+    private var lastMovementCheckMs = 0L
+    private var lastStoppedAtMs = 0L
+    private var fatigueReminded = false
 
     private var currentSessionId = -1L
     private var sessionStartMs = 0L
@@ -71,7 +80,7 @@ class RadarService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        locationTracker = LocationHelper.DualLocationTracker(this, 1000L) { loc ->
+        locationTracker = LocationHelper.DualLocationTracker(this, 1000L, useBackgroundThread = true) { loc ->
             handleLocationUpdate(loc)
         }
         repository = CameraRepository.getInstance(this)
@@ -101,11 +110,16 @@ class RadarService : Service() {
             }
             ACTION_RESET_TRIP -> {
                 flushSessionToDb()
+                detector.resetCooldowns()
                 tripDistanceMeters = 0.0
                 maxSpeedKmh = 0
                 speedSampleSum = 0L
                 speedSampleCount = 0
                 overspeedEventsCount = 0
+                seatbeltRemindedThisTrip = false
+                driveActiveAccumMs = 0L
+                lastMovementCheckMs = 0L
+                fatigueReminded = false
                 sessionStartMs = System.currentTimeMillis()
                 currentSessionId = reportRepo.startSession(
                     RadarStateHolder.state.value.detectedRegion,
@@ -116,7 +130,7 @@ class RadarService : Service() {
                         tripDistanceMeters = 0.0,
                         maxSpeedKmh = 0,
                         avgSpeedKmh = 0,
-                        camerasAlertedCount = detector.totalAlertedCameras,
+                        camerasAlertedCount = 0,
                         overspeedEventsCount = 0
                     )
                 }
@@ -273,6 +287,58 @@ class RadarService : Service() {
 
         val highwayActive = settings.highwayModeAuto && speedKmh >= 70
 
+        if (settings.safetyRemindersEnabled) {
+            if (!seatbeltRemindedThisTrip && speedKmh in 15..220) {
+                seatbeltRemindedThisTrip = true
+                audioManager.playSafetyReminder(
+                    clipName = "belt_remind",
+                    fallbackTextUz = "Xavfsizlik kamarini taqishni unutmang",
+                    fallbackTextRu = "Не забудьте пристегнуть ремень безопасности",
+                    soundMode = settings.soundMode,
+                    useAudioFocus = settings.audioFocusEnabled,
+                    appLanguage = settings.appLanguage,
+                    voiceLanguage = settings.voiceLanguage,
+                    muteDuringCall = settings.muteDuringCall
+                )
+            }
+            if (speedKmh >= 10) {
+                if (lastMovementCheckMs > 0L) {
+                    val delta = (nowMs - lastMovementCheckMs).coerceIn(0L, 10_000L)
+                    driveActiveAccumMs += delta
+                }
+                lastMovementCheckMs = nowMs
+                lastStoppedAtMs = 0L
+                if (!fatigueReminded && driveActiveAccumMs >= 2L * 3600_000L) {
+                    fatigueReminded = true
+                    audioManager.playSafetyReminder(
+                        clipName = "rest",
+                        fallbackTextUz = "Siz 2 soatdan beri ruldasiz. Qisqa tanaffus qiling",
+                        fallbackTextRu = "Вы за рулем более 2 часов. Рекомендуется отдохнуть",
+                        soundMode = settings.soundMode,
+                        useAudioFocus = settings.audioFocusEnabled,
+                        appLanguage = settings.appLanguage,
+                        voiceLanguage = settings.voiceLanguage,
+                        muteDuringCall = settings.muteDuringCall
+                    )
+                    mainHandler.post {
+                        Toast.makeText(
+                            this,
+                            "2 soatdan beri ruldasiz — qisqa tanaffus qiling!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } else {
+                lastMovementCheckMs = 0L
+                if (lastStoppedAtMs == 0L) {
+                    lastStoppedAtMs = nowMs
+                } else if ((nowMs - lastStoppedAtMs) >= 10 * 60_000L) {
+                    driveActiveAccumMs = 0L
+                    fatigueReminded = false
+                }
+            }
+        }
+
         RadarStateHolder.update {
             it.copy(
                 isRunning = true,
@@ -297,7 +363,9 @@ class RadarService : Service() {
             )
         }
 
-        overlayController.update(RadarStateHolder.state.value)
+        mainHandler.post {
+            overlayController.update(RadarStateHolder.state.value)
+        }
 
         val lang = settings.appLanguage
         val notifText = if (alert != null) {
@@ -356,13 +424,14 @@ class RadarService : Service() {
             isRerouting = true
             lastRerouteMs = now
             serviceScope.launch {
-                val res = RouteEngine.fetchDrivingRoute(
+                val res = RouteEngine.fetchRoute(
                     fromLat = lat,
                     fromLon = lon,
                     toLat = route.destLat,
                     toLon = route.destLon,
                     destName = route.destinationName,
-                    cameras = repository.cameras.value
+                    cameras = repository.cameras.value,
+                    travelMode = route.travelMode
                 )
                 isRerouting = false
                 res.onSuccess { newRoute ->
@@ -402,7 +471,9 @@ class RadarService : Service() {
                 text = speech,
                 useAudioFocus = settings.audioFocusEnabled,
                 appLanguage = settings.appLanguage,
-                voiceLanguage = settings.voiceLanguage
+                voiceLanguage = settings.voiceLanguage,
+                maneuverType = if (tier == 2) step.maneuverType else null,
+                modifier = if (tier == 2) step.modifier else null
             )
         }
     }
@@ -429,31 +500,37 @@ class RadarService : Service() {
             CameraType.MOBILE_ZONE -> "Mobil uchoyoq qo'shildi"
             else -> "Statsionar kamera qo'shildi (60 km/h)"
         }
-        Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
+        mainHandler.post {
+            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun toggleMuteFromOverlay() {
         val next = if (settings.soundMode == SoundMode.MUTE) SoundMode.VOICE_AND_BEEP else SoundMode.MUTE
         settings.soundMode = next
         RadarStateHolder.update { it.copy(soundMode = next) }
-        overlayController.update(RadarStateHolder.state.value)
-        Toast.makeText(
-            this,
-            if (next == SoundMode.MUTE) "Ovoz vaqtincha o'chirildi" else "Ovozli ogohlantirish yoqildi",
-            Toast.LENGTH_SHORT
-        ).show()
+        mainHandler.post {
+            overlayController.update(RadarStateHolder.state.value)
+            Toast.makeText(
+                this,
+                if (next == SoundMode.MUTE) "Ovoz vaqtincha o'chirildi" else "Ovozli ogohlantirish yoqildi",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun toggleVehicleProfileFromOverlay() {
         val nextTruck = !settings.truckMode
         settings.truckMode = nextTruck
         RadarStateHolder.update { it.copy(isTruckMode = nextTruck) }
-        overlayController.update(RadarStateHolder.state.value)
-        Toast.makeText(
-            this,
-            if (nextTruck) "Profil: Yuk avtomobili (max 70)" else "Profil: Yengil avtomobil",
-            Toast.LENGTH_SHORT
-        ).show()
+        mainHandler.post {
+            overlayController.update(RadarStateHolder.state.value)
+            Toast.makeText(
+                this,
+                if (nextTruck) "Profil: Yuk avtomobili (max 70)" else "Profil: Yengil avtomobil",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun stopRadar() {

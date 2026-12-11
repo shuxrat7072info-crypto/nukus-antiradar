@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import uz.nukus.antiradar.data.RadarSettings
+import uz.nukus.antiradar.engine.RadarStateHolder
 
 class PowerBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -14,7 +15,7 @@ class PowerBootReceiver : BroadcastReceiver() {
         val settings = RadarSettings(context)
 
         if (action == Intent.ACTION_POWER_DISCONNECTED) {
-            if (settings.autoStopOnPower) {
+            if (settings.autoStopOnPower && RadarStateHolder.state.value.isRunning) {
                 val stopIntent = Intent(context, RadarService::class.java).apply {
                     this.action = RadarService.ACTION_STOP
                 }

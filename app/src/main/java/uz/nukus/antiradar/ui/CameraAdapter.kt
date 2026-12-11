@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import uz.nukus.antiradar.R
 import uz.nukus.antiradar.data.AppLanguage
@@ -23,8 +24,17 @@ class CameraAdapter(
     private var appLanguage: AppLanguage = AppLanguage.UZ
 
     fun submitList(list: List<RadarCamera>) {
+        val old = items
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = old.size
+            override fun getNewListSize(): Int = list.size
+            override fun areItemsTheSame(oldPos: Int, newPos: Int): Boolean =
+                old[oldPos].id == list[newPos].id
+            override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean =
+                old[oldPos] == list[newPos]
+        })
         items = list
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     fun setNightMode(night: Boolean) {

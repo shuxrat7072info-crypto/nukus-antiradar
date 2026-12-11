@@ -6,6 +6,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.HandlerThread
 import android.os.Looper
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -71,6 +72,7 @@ object LocationHelper {
     class DualLocationTracker(
         context: Context,
         private val intervalMs: Long,
+        private val useBackgroundThread: Boolean = false,
         private val onFix: (Location) -> Unit
     ) {
         private val appCtx = context.applicationContext
@@ -78,6 +80,7 @@ object LocationHelper {
         private val fusedClient: FusedLocationProviderClient =
             LocationServices.getFusedLocationProviderClient(appCtx)
 
+        private var bgThread: HandlerThread? = null
         private var bestLoc: Location? = null
         private var started = false
 
@@ -101,6 +104,14 @@ object LocationHelper {
             if (started) return
             started = true
 
+            val targetLooper = if (useBackgroundThread) {
+                val ht = HandlerThread("UZAntiradarLocation").apply { start() }
+                bgThread = ht
+                ht.looper
+            } else {
+                Looper.getMainLooper()
+            }
+
             // 1. Seed immediately from Google Play Fused lastLocation & currentLocation (Wi-Fi + GPS)
             runCatching {
                 fusedClient.lastLocation.addOnSuccessListener { loc ->
@@ -114,7 +125,7 @@ object LocationHelper {
                     .setMinUpdateIntervalMillis((intervalMs / 2).coerceAtLeast(500L))
                     .setMinUpdateDistanceMeters(0f)
                     .build()
-                fusedClient.requestLocationUpdates(req, gmsCallback, Looper.getMainLooper())
+                fusedClient.requestLocationUpdates(req, gmsCallback, targetLooper)
             }
 
             // 2. Fallback & backup native LocationManager providers
@@ -122,18 +133,18 @@ object LocationHelper {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 runCatching {
                     if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, intervalMs, 0f, lmListener)
+                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, intervalMs, 0f, lmListener, targetLooper)
                     }
                 }
             }
             runCatching {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, lmListener)
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, lmListener, targetLooper)
                 }
             }
             runCatching {
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(intervalMs, 2500L), 0f, lmListener)
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(intervalMs, 2500L), 0f, lmListener, targetLooper)
                 }
             }
         }
@@ -143,6 +154,8 @@ object LocationHelper {
             started = false
             runCatching { fusedClient.removeLocationUpdates(gmsCallback) }
             runCatching { lm.removeUpdates(lmListener) }
+            runCatching { bgThread?.quitSafely() }
+            bgThread = null
         }
     }
 }

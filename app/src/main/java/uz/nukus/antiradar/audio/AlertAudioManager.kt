@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
@@ -18,13 +19,16 @@ import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.data.VoiceLanguage
 import uz.nukus.antiradar.engine.AlertStage
 import uz.nukus.antiradar.engine.RadarAlert
+import uz.nukus.antiradar.model.CameraType
+import java.util.ArrayDeque
 import java.util.Locale
 
 class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val appCtx = context.applicationContext
+    private val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
+    private var tts: TextToSpeech? = TextToSpeech(appCtx, this)
     private var ttsReady = false
     private var hasUzTts = false
     private var hasRuTts = false
@@ -32,16 +36,33 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     private var activeVoiceCode: String? = null
     private var currentFocusRequest: AudioFocusRequest? = null
 
+    private val assetQueue = ArrayDeque<String>()
+    private var activePlayer: MediaPlayer? = null
+    private var isPlayingAsset = false
+
+    private val availableAssetClips: Set<String> = runCatching {
+        val set = HashSet<String>()
+        appCtx.assets.list("voice")?.forEach { name ->
+            if (name.endsWith(".mp3")) set.add("voice/$name")
+        }
+        for (langDir in listOf("uz", "ru")) {
+            appCtx.assets.list("voice/$langDir")?.forEach { name ->
+                if (name.endsWith(".mp3")) set.add("voice/$langDir/$name")
+            }
+        }
+        set
+    }.getOrDefault(emptySet())
+
     private val toneGenerator = runCatching {
         ToneGenerator(AudioManager.STREAM_ALARM, 95)
     }.getOrNull()
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         vm?.defaultVibrator
     } else {
         @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
     override fun onInit(status: Int) {
@@ -92,41 +113,84 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         if (soundMode == SoundMode.MUTE) return
         if (muteDuringCall && isInPhoneCall()) return
 
-        vibrateForStage(alert.stage)
-        if (useAudioFocus) {
-            requestDuckFocus()
-        }
-
-        val (tone, durationMs) = when (alert.stage) {
-            AlertStage.OVERSPEED -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 380
-            AlertStage.NEAR -> ToneGenerator.TONE_PROP_ACK to 240
-            AlertStage.FAR -> ToneGenerator.TONE_PROP_BEEP2 to 180
-        }
-        toneGenerator?.startTone(tone, durationMs)
-
-        if (soundMode == SoundMode.VOICE_AND_BEEP && ttsReady) {
-            val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage)
-            if (chosenCode != null) {
-                if (chosenCode != activeVoiceCode) {
-                    val locale = when (chosenCode) {
-                        "uz" -> Locale("uz", "UZ")
-                        "ru" -> Locale("ru", "RU")
-                        else -> Locale.US
-                    }
-                    tts?.setLanguage(locale)
-                    activeVoiceCode = chosenCode
-                }
-                val text = buildSpeechText(alert, chosenCode)
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "${alert.camera.id}_${alert.stage.name}")
-                mainHandler.removeCallbacks(releaseFocusRunnable)
-                mainHandler.postDelayed(releaseFocusRunnable, 4500L)
-                return
+        mainHandler.post {
+            vibrateForStage(alert.stage)
+            if (useAudioFocus) {
+                requestDuckFocus()
             }
-        }
 
-        if (useAudioFocus) {
-            mainHandler.removeCallbacks(releaseFocusRunnable)
-            mainHandler.postDelayed(releaseFocusRunnable, 600L)
+            if (soundMode == SoundMode.BEEP_ONLY) {
+                val beepClip = if (alert.isOverspeed) "voice/beep.mp3" else "voice/chime.mp3"
+                if (beepClip in availableAssetClips) {
+                    playAssetSequence(listOf(beepClip), useAudioFocus)
+                } else {
+                    val (tone, dur) = when (alert.stage) {
+                        AlertStage.OVERSPEED -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 360
+                        AlertStage.NEAR -> ToneGenerator.TONE_PROP_ACK to 220
+                        AlertStage.FAR -> ToneGenerator.TONE_PROP_BEEP2 to 180
+                    }
+                    toneGenerator?.startTone(tone, dur)
+                    if (useAudioFocus) scheduleFocusRelease(650L)
+                }
+                return@post
+            }
+
+            val packLang = resolvePackLang(appLanguage, voiceLanguage)
+            if (packLang != null) {
+                val clips = buildRadarAssetQueue(alert, packLang)
+                if (clips.isNotEmpty()) {
+                    playAssetSequence(clips, useAudioFocus)
+                    return@post
+                }
+            }
+
+            val (tone, durationMs) = when (alert.stage) {
+                AlertStage.OVERSPEED -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 380
+                AlertStage.NEAR -> ToneGenerator.TONE_PROP_ACK to 240
+                AlertStage.FAR -> ToneGenerator.TONE_PROP_BEEP2 to 180
+            }
+            toneGenerator?.startTone(tone, durationMs)
+
+            if (ttsReady) {
+                val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage)
+                if (chosenCode != null) {
+                    applyTtsLocale(chosenCode)
+                    val text = buildSpeechText(alert, chosenCode)
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "${alert.camera.id}_${alert.stage.name}")
+                    scheduleFocusRelease(4500L)
+                    return@post
+                }
+            }
+
+            if (useAudioFocus) scheduleFocusRelease(650L)
+        }
+    }
+
+    fun playSafetyReminder(
+        clipName: String,
+        fallbackTextUz: String,
+        fallbackTextRu: String,
+        soundMode: SoundMode,
+        useAudioFocus: Boolean,
+        appLanguage: AppLanguage,
+        voiceLanguage: VoiceLanguage,
+        muteDuringCall: Boolean = true
+    ) {
+        if (soundMode != SoundMode.VOICE_AND_BEEP) return
+        if (muteDuringCall && isInPhoneCall()) return
+        mainHandler.post {
+            if (useAudioFocus) requestDuckFocus()
+            val packLang = resolvePackLang(appLanguage, voiceLanguage)
+            val path = if (packLang != null) "voice/$packLang/$clipName.mp3" else ""
+            if (path in availableAssetClips) {
+                playAssetSequence(listOf("voice/chime.mp3", path).filter { it in availableAssetClips }, useAudioFocus)
+            } else if (ttsReady) {
+                val code = resolveVoiceCode(appLanguage, voiceLanguage) ?: "uz"
+                applyTtsLocale(code)
+                val msg = if (code == "ru") fallbackTextRu else fallbackTextUz
+                tts?.speak(msg, TextToSpeech.QUEUE_ADD, null, "safety_${System.currentTimeMillis()}")
+                scheduleFocusRelease(4500L)
+            }
         }
     }
 
@@ -134,26 +198,169 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         text: String,
         useAudioFocus: Boolean,
         appLanguage: AppLanguage,
-        voiceLanguage: VoiceLanguage
+        voiceLanguage: VoiceLanguage,
+        maneuverType: String? = null,
+        modifier: String? = null
     ) {
-        if (!ttsReady || text.isBlank()) return
-        val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage) ?: return
-        if (useAudioFocus) {
-            requestDuckFocus()
+        if (text.isBlank()) return
+        mainHandler.post {
+            if (useAudioFocus) requestDuckFocus()
+
+            val packLang = resolvePackLang(appLanguage, voiceLanguage)
+            if (packLang != null && maneuverType != null) {
+                val navClip = resolveNavAssetClip(packLang, maneuverType, modifier.orEmpty())
+                if (navClip != null && navClip in availableAssetClips) {
+                    playAssetSequence(listOf(navClip), useAudioFocus)
+                    return@post
+                }
+            }
+
+            if (!ttsReady) return@post
+            val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage) ?: return@post
+            applyTtsLocale(chosenCode)
+            tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "nav_${System.currentTimeMillis()}")
+            if (useAudioFocus) scheduleFocusRelease(4500L)
         }
-        if (chosenCode != activeVoiceCode) {
-            val locale = when (chosenCode) {
+    }
+
+    private fun resolvePackLang(appLang: AppLanguage, voiceLang: VoiceLanguage): String? {
+        val wanted = when (voiceLang) {
+            VoiceLanguage.UZ -> "uz"
+            VoiceLanguage.RU -> "ru"
+            VoiceLanguage.EN -> return null
+            VoiceLanguage.AUTO -> when (appLang) {
+                AppLanguage.UZ, AppLanguage.KAA -> "uz"
+                AppLanguage.RU -> "ru"
+                AppLanguage.EN -> return null
+            }
+        }
+        return if ("voice/$wanted/attention.mp3" in availableAssetClips) wanted else null
+    }
+
+    private fun buildRadarAssetQueue(alert: RadarAlert, lang: String): List<String> {
+        val list = ArrayList<String>(4)
+        val beep = if (alert.isOverspeed) "voice/beep.mp3" else "voice/chime.mp3"
+        if (beep in availableAssetClips) list.add(beep)
+
+        if (alert.isOverspeed) {
+            val ov = if (alert.avgZoneSpeedKmh > 0) {
+                "voice/$lang/zone_overspeed.mp3"
+            } else {
+                "voice/$lang/overspeed.mp3"
+            }
+            val slow = "voice/$lang/slow_down.mp3"
+            if (ov in availableAssetClips) list.add(ov)
+            if (slow in availableAssetClips) list.add(slow)
+            return list
+        }
+
+        val typeClip = when (alert.camera.type) {
+            CameraType.SPEED -> "stationary.mp3"
+            CameraType.RED_LIGHT -> "light_cam.mp3"
+            CameraType.LANE_CAM -> "lane_cam.mp3"
+            CameraType.NO_STOP -> "no_stop.mp3"
+            CameraType.SCHOOL_ZONE -> "school.mp3"
+            CameraType.MOBILE_ZONE, CameraType.POLICE_POST -> "mobile.mp3"
+            CameraType.AVERAGE_ZONE -> "zone_enter.mp3"
+            CameraType.DUMMY_RADAR -> "dummy.mp3"
+        }
+        val fullType = "voice/$lang/$typeClip"
+        if (fullType in availableAssetClips) list.add(fullType)
+
+        if (alert.stage == AlertStage.FAR && !alert.isRearPostPass) {
+            val bucket = (((alert.distanceMeters + 25) / 50) * 50).coerceIn(50, 1000)
+            val distPath = "voice/$lang/cam_$bucket.mp3"
+            if (distPath in availableAssetClips) list.add(distPath)
+        }
+
+        val limRounded = ((alert.effectiveSpeedLimit + 5) / 10) * 10
+        val limitPath = "voice/$lang/limit_$limRounded.mp3"
+        if (limitPath in availableAssetClips) list.add(limitPath)
+
+        return list
+    }
+
+    private fun resolveNavAssetClip(lang: String, type: String, mod: String): String? {
+        val name = when {
+            type == "arrive" -> "arrived.mp3"
+            type == "roundabout" || type == "rotary" -> "roundabout.mp3"
+            mod.contains("uturn") -> "uturn.mp3"
+            mod.contains("sharp left") -> "sharp_left.mp3"
+            mod.contains("slight left") -> "keep_left.mp3"
+            mod.contains("left") -> "turn_left.mp3"
+            mod.contains("sharp right") -> "sharp_right.mp3"
+            mod.contains("slight right") -> "keep_right.mp3"
+            mod.contains("right") -> "turn_right.mp3"
+            else -> "straight.mp3"
+        }
+        return "voice/$lang/$name"
+    }
+
+    private fun playAssetSequence(paths: List<String>, releaseFocusWhenDone: Boolean) {
+        if (paths.isEmpty()) return
+        stopActiveAssetPlayer()
+        assetQueue.clear()
+        assetQueue.addAll(paths)
+        playNextAssetInQueue(releaseFocusWhenDone)
+    }
+
+    private fun playNextAssetInQueue(releaseFocusWhenDone: Boolean) {
+        val next = assetQueue.pollFirst()
+        if (next == null) {
+            isPlayingAsset = false
+            if (releaseFocusWhenDone) scheduleFocusRelease(250L)
+            return
+        }
+        isPlayingAsset = true
+        runCatching {
+            val afd = appCtx.assets.openFd(next)
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                setOnCompletionListener { finished ->
+                    runCatching { finished.release() }
+                    if (activePlayer === finished) activePlayer = null
+                    playNextAssetInQueue(releaseFocusWhenDone)
+                }
+                setOnErrorListener { failed, _, _ ->
+                    runCatching { failed.release() }
+                    if (activePlayer === failed) activePlayer = null
+                    playNextAssetInQueue(releaseFocusWhenDone)
+                    true
+                }
+                prepare()
+                start()
+            }
+            activePlayer = mp
+        }.onFailure {
+            playNextAssetInQueue(releaseFocusWhenDone)
+        }
+    }
+
+    private fun stopActiveAssetPlayer() {
+        runCatching {
+            activePlayer?.stop()
+            activePlayer?.release()
+        }
+        activePlayer = null
+        isPlayingAsset = false
+    }
+
+    private fun applyTtsLocale(code: String) {
+        if (code != activeVoiceCode) {
+            val locale = when (code) {
                 "uz" -> Locale("uz", "UZ")
                 "ru" -> Locale("ru", "RU")
                 else -> Locale.US
             }
             tts?.setLanguage(locale)
-            activeVoiceCode = chosenCode
-        }
-        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "nav_${System.currentTimeMillis()}")
-        if (useAudioFocus) {
-            mainHandler.removeCallbacks(releaseFocusRunnable)
-            mainHandler.postDelayed(releaseFocusRunnable, 4500L)
+            activeVoiceCode = code
         }
     }
 
@@ -191,6 +398,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private val releaseFocusRunnable = Runnable { abandonAudioFocus() }
+
+    private fun scheduleFocusRelease(delayMs: Long) {
+        mainHandler.removeCallbacks(releaseFocusRunnable)
+        mainHandler.postDelayed(releaseFocusRunnable, delayMs)
+    }
 
     private fun requestDuckFocus() {
         if (currentFocusRequest != null) return
@@ -266,6 +478,10 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
     fun release() {
         mainHandler.removeCallbacks(releaseFocusRunnable)
+        mainHandler.post {
+            stopActiveAssetPlayer()
+            assetQueue.clear()
+        }
         abandonAudioFocus()
         tts?.stop()
         tts?.shutdown()
