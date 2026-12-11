@@ -1611,6 +1611,8 @@ class MainActivity : AppCompatActivity() {
         CameraType.RED_LIGHT, CameraType.LANE_CAM, CameraType.NO_STOP -> "#D29922"
         CameraType.SCHOOL_ZONE -> "#2EA043"
         CameraType.MOBILE_ZONE, CameraType.AVERAGE_ZONE -> "#1F6FEB"
+        CameraType.POLICE_POST -> "#7C3AED"
+        CameraType.DUMMY_RADAR -> "#6B7280"
     }
 
     private fun createCameraMarkerBitmap(speedLimit: Int, type: CameraType, isUser: Boolean): Bitmap {
