@@ -30,6 +30,7 @@ import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.data.TripReportRepository
 import uz.nukus.antiradar.engine.GeoUtils
+import uz.nukus.antiradar.engine.LocationHelper
 import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.integration.TelegramReporter
@@ -160,37 +161,19 @@ class RadarService : Service(), LocationListener {
             return
         }
 
-        runCatching { locationManager.removeUpdates(this) }
-
-        if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                1000L,
-                2f,
-                this
-            )
-            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
+        LocationHelper.getBestLastKnownLocation(locationManager)?.let { best ->
+            onLocationChanged(best)
         }
-        if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-            locationManager.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER,
-                4000L,
-                15f,
-                this
-            )
-        }
+        LocationHelper.requestAllUpdates(locationManager, this)
     }
 
     override fun onLocationChanged(location: Location) {
         val prev = lastLocation
-        if (location.provider == LocationManager.NETWORK_PROVIDER &&
-            prev?.provider == LocationManager.GPS_PROVIDER &&
-            (location.time - prev.time) < 8000L
-        ) {
+        if (!LocationHelper.isBetterLocation(location, prev)) {
             return
         }
 
-        if (prev != null && location.provider == LocationManager.GPS_PROVIDER) {
+        if (prev != null && location.accuracy <= 40f && location.hasSpeed() && location.speed >= 1.0f) {
             val stepM = GeoUtils.distanceMeters(prev.latitude, prev.longitude, location.latitude, location.longitude)
             if (stepM in 3.0..250.0) {
                 tripDistanceMeters += stepM

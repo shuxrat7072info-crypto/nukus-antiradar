@@ -415,16 +415,16 @@ object AppStrings {
     }
 
     fun updateOta(l: AppLanguage, loading: Boolean = false) = when (l) {
-        AppLanguage.UZ -> if (loading) "Yuklanmoqda..." else "Bazani yangilash (OTA)"
-        AppLanguage.KAA -> if (loading) "Júklenbekte..." else "Bazanı jańalaw (OTA)"
-        AppLanguage.RU -> if (loading) "Загрузка..." else "Обновить базу (OTA)"
-        AppLanguage.EN -> if (loading) "Updating..." else "Update DB (OTA)"
+        AppLanguage.UZ -> if (loading) "Yuklanmoqda..." else "OTA yangilash"
+        AppLanguage.KAA -> if (loading) "Júklenbekte..." else "OTA jańalaw"
+        AppLanguage.RU -> if (loading) "Загрузка..." else "Обновить OTA"
+        AppLanguage.EN -> if (loading) "Updating..." else "Update OTA"
     }
 
     fun resetDb(l: AppLanguage) = when (l) {
-        AppLanguage.UZ -> "Bazani tiklash"
-        AppLanguage.KAA -> "Bazanı tiklew"
-        AppLanguage.RU -> "Сбросить базу"
+        AppLanguage.UZ -> "Tiklash"
+        AppLanguage.KAA -> "Tiklew"
+        AppLanguage.RU -> "Сбросить"
         AppLanguage.EN -> "Reset DB"
     }
 

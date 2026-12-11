@@ -2,6 +2,7 @@ package uz.nukus.antiradar
 
 import android.Manifest
 import android.app.DatePickerDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -10,6 +11,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -81,6 +85,7 @@ import uz.nukus.antiradar.data.VoiceLanguage
 import uz.nukus.antiradar.databinding.ActivityMainBinding
 import uz.nukus.antiradar.engine.AlertStage
 import uz.nukus.antiradar.engine.GeoUtils
+import uz.nukus.antiradar.engine.LocationHelper
 import uz.nukus.antiradar.engine.RadarStateHolder
 import uz.nukus.antiradar.engine.RadarUiState
 import uz.nukus.antiradar.integration.TelegramReporter
@@ -108,6 +113,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settings: RadarSettings
     private lateinit var savedPlaces: SavedPlacesRepository
     private lateinit var cameraAdapter: CameraAdapter
+    private lateinit var locationManager: LocationManager
 
     private var mapLibreMap: MapLibreMap? = null
     private var loadedStyleUrl: String? = null
@@ -118,6 +124,12 @@ class MainActivity : AppCompatActivity() {
     private var lastUserLat = NUKUS_LAT
     private var lastUserLon = NUKUS_LON
     private var lastUserBearing = 0f
+    private var lastPreviewLocation: Location? = null
+    private var settingsExpanded = true
+
+    private val previewLocationListener = LocationListener { location ->
+        applyPreviewLocation(location)
+    }
 
     private var currentSearchQuery = ""
     private var selectedReportMode = ReportPeriodMode.DAILY
@@ -189,7 +201,9 @@ class MainActivity : AppCompatActivity() {
         reportRepo = TripReportRepository.getInstance(this)
         settings = RadarSettings(this)
         savedPlaces = SavedPlacesRepository(this)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
+        seedInitialLocationIfPermitted()
         initDefaultCustomRange()
         setupNavigation()
         setupRadarControls()
@@ -230,6 +244,21 @@ class MainActivity : AppCompatActivity() {
             if (showMap) {
                 binding.mapView.onResume()
                 syncCameraSourceToMap()
+                seedInitialLocationIfPermitted()
+                val st = RadarStateHolder.state.value
+                if (st.hasGpsFix && !lastMapCenterInitialized) {
+                    lastMapCenterInitialized = true
+                    mapLibreMap?.animateCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(LatLng(st.latitude, st.longitude))
+                                .zoom(15.2)
+                                .tilt(if (settings.mapTilt3d) 42.0 else 0.0)
+                                .build()
+                        ),
+                        400
+                    )
+                }
             } else if (showReports) {
                 refreshReportsView()
             }
@@ -324,12 +353,18 @@ class MainActivity : AppCompatActivity() {
             map.uiSettings.isLogoEnabled = false
             map.uiSettings.isAttributionEnabled = false
 
+            val stInit = RadarStateHolder.state.value
+            val startLat = if (stInit.hasGpsFix) stInit.latitude else lastUserLat
+            val startLon = if (stInit.hasGpsFix) stInit.longitude else lastUserLon
             val startPos = CameraPosition.Builder()
-                .target(LatLng(NUKUS_LAT, NUKUS_LON))
-                .zoom(13.5)
+                .target(LatLng(startLat, startLon))
+                .zoom(if (stInit.hasGpsFix) 15.0 else 13.5)
                 .tilt(if (settings.mapTilt3d) 42.0 else 0.0)
                 .build()
             map.cameraPosition = startPos
+            if (stInit.hasGpsFix) {
+                lastMapCenterInitialized = true
+            }
 
             loadMapStyleForTheme(map)
 
@@ -415,21 +450,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.fabCenterGps.setOnClickListener {
+            if (!hasLocationPermission()) {
+                requestPermissionsAndStart()
+                return@setOnClickListener
+            }
+            seedInitialLocationIfPermitted()
+            startPreviewLocationUpdates()
             val state = RadarStateHolder.state.value
-            val lat = if (state.hasGpsFix) state.latitude else NUKUS_LAT
-            val lon = if (state.hasGpsFix) state.longitude else NUKUS_LON
+            val lat = if (state.hasGpsFix) state.latitude else lastUserLat
+            val lon = if (state.hasGpsFix) state.longitude else lastUserLon
             val brg = if (settings.autoRotateMap && state.hasBearing) state.bearing.toDouble() else 0.0
             mapLibreMap?.animateCamera(
                 CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder()
                         .target(LatLng(lat, lon))
-                        .zoom(15.2)
+                        .zoom(15.5)
                         .bearing(brg)
                         .tilt(if (settings.mapTilt3d) 42.0 else 0.0)
                         .build()
                 ),
                 450
             )
+            if (!state.hasGpsFix) {
+                Toast.makeText(this, "Joylashuv aniqlanmoqda...", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -903,6 +947,16 @@ class MainActivity : AppCompatActivity() {
         binding.rvCameras.layoutManager = LinearLayoutManager(this)
         binding.rvCameras.adapter = cameraAdapter
 
+        binding.tvSettingsTitle.setOnClickListener {
+            settingsExpanded = !settingsExpanded
+            binding.settingsBody.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
+            binding.tvSettingsTitle.text = if (settingsExpanded) {
+                "${AppStrings.settingsTitle(settings.appLanguage)} ▾"
+            } else {
+                "${AppStrings.settingsTitle(settings.appLanguage)} ▸"
+            }
+        }
+
         binding.btnClearCameraSearch.setOnClickListener {
             binding.etSearchCamera.setText("")
         }
@@ -1357,7 +1411,11 @@ class MainActivity : AppCompatActivity() {
         binding.bottomNav.menu.findItem(R.id.nav_cameras).title = AppStrings.tabCameras(lang)
         binding.btnAddCameraHere.text = AppStrings.btnAddCamera(lang)
         binding.tvRadarHint.text = AppStrings.hintRadar(lang)
-        binding.tvSettingsTitle.text = AppStrings.settingsTitle(lang)
+        binding.tvSettingsTitle.text = if (settingsExpanded) {
+            "${AppStrings.settingsTitle(lang)} ▾"
+        } else {
+            "${AppStrings.settingsTitle(lang)} ▸"
+        }
         binding.etSearchCamera.hint = AppStrings.searchHint(lang)
         binding.btnHudMirror.text = AppStrings.btnHudMirror(lang, settings.hudMirrorMode)
         binding.btnSearchPlace.text = AppStrings.searchPlaceHint(lang)
@@ -2083,6 +2141,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun seedInitialLocationIfPermitted() {
+        if (!hasLocationPermission()) return
+        val best = LocationHelper.getBestLastKnownLocation(locationManager) ?: return
+        applyPreviewLocation(best)
+    }
+
+    private fun startPreviewLocationUpdates() {
+        if (!hasLocationPermission()) return
+        if (RadarStateHolder.state.value.isRunning) return
+        LocationHelper.requestAllUpdates(locationManager, previewLocationListener)
+    }
+
+    private fun stopPreviewLocationUpdates() {
+        runCatching { locationManager.removeUpdates(previewLocationListener) }
+    }
+
+    private fun applyPreviewLocation(location: Location) {
+        if (!LocationHelper.isBetterLocation(location, lastPreviewLocation)) return
+        lastPreviewLocation = location
+        lastUserLat = location.latitude
+        lastUserLon = location.longitude
+        if (location.hasBearing()) lastUserBearing = location.bearing
+        updateUserCursorOnMap(location.latitude, location.longitude, lastUserBearing)
+        if (!RadarStateHolder.state.value.isRunning) {
+            val region = GeoUtils.detectRegionName(
+                location.latitude,
+                location.longitude,
+                settings.appLanguage.code
+            )
+            RadarStateHolder.update {
+                it.copy(
+                    hasGpsFix = true,
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    bearing = if (location.hasBearing()) location.bearing else it.bearing,
+                    hasBearing = location.hasBearing(),
+                    detectedRegion = region
+                )
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         binding.mapView.onStart()
@@ -2092,9 +2192,12 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         binding.mapView.onResume()
         applyThemeMode()
+        seedInitialLocationIfPermitted()
+        startPreviewLocationUpdates()
     }
 
     override fun onPause() {
+        stopPreviewLocationUpdates()
         binding.mapView.onPause()
         super.onPause()
     }
