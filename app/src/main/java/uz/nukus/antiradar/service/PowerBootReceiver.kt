@@ -11,9 +11,19 @@ import uz.nukus.antiradar.data.RadarSettings
 class PowerBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_POWER_CONNECTED && action != Intent.ACTION_BOOT_COMPLETED) return
-
         val settings = RadarSettings(context)
+
+        if (action == Intent.ACTION_POWER_DISCONNECTED) {
+            if (settings.autoStopOnPower) {
+                val stopIntent = Intent(context, RadarService::class.java).apply {
+                    this.action = RadarService.ACTION_STOP
+                }
+                runCatching { context.startService(stopIntent) }
+            }
+            return
+        }
+
+        if (action != Intent.ACTION_POWER_CONNECTED && action != Intent.ACTION_BOOT_COMPLETED) return
         if (!settings.autoStartOnPower) return
 
         val hasFine = ContextCompat.checkSelfPermission(

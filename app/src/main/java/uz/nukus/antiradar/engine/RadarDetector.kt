@@ -27,6 +27,7 @@ class RadarDetector {
         baseAlertDistanceMeters: Int,
         highwayModeAuto: Boolean,
         toleranceKmh: Int,
+        quietCityMode: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): RadarAlert? {
         val effectiveRange = if (highwayModeAuto && speedKmh >= HIGHWAY_SPEED_KMH) {
@@ -96,6 +97,9 @@ class RadarDetector {
         if (isOverspeed && (nowMs - lastOverspeedBeepMs) > OVERSPEED_REPEAT_MS) {
             lastOverspeedBeepMs = nowMs
             shouldSound = true
+        }
+        if (quietCityMode && !isOverspeed) {
+            shouldSound = false
         }
 
         val stage = when {

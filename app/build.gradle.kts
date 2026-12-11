@@ -11,8 +11,8 @@ android {
         applicationId = "uz.nukus.antiradar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.5.1"
+        versionCode = 12
+        versionName = "1.5.2"
     }
 
     buildTypes {
@@ -47,4 +47,5 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.maplibre.gl:android-sdk:11.8.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 }

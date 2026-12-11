@@ -10,8 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import android.os.IBinder
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -40,9 +38,9 @@ import uz.nukus.antiradar.navigation.RouteEngine
 import uz.nukus.antiradar.overlay.OverlayController
 import kotlin.math.roundToInt
 
-class RadarService : Service(), LocationListener {
+class RadarService : Service() {
 
-    private lateinit var locationManager: LocationManager
+    private lateinit var locationTracker: LocationHelper.DualLocationTracker
     private lateinit var repository: CameraRepository
     private lateinit var reportRepo: TripReportRepository
     private lateinit var settings: RadarSettings
@@ -73,7 +71,9 @@ class RadarService : Service(), LocationListener {
 
     override fun onCreate() {
         super.onCreate()
-        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        locationTracker = LocationHelper.DualLocationTracker(this, 1000L) { loc ->
+            handleLocationUpdate(loc)
+        }
         repository = CameraRepository.getInstance(this)
         reportRepo = TripReportRepository.getInstance(this)
         settings = RadarSettings(this)
@@ -161,13 +161,10 @@ class RadarService : Service(), LocationListener {
             return
         }
 
-        LocationHelper.getBestLastKnownLocation(locationManager)?.let { best ->
-            onLocationChanged(best)
-        }
-        LocationHelper.requestAllUpdates(locationManager, this)
+        locationTracker.start()
     }
 
-    override fun onLocationChanged(location: Location) {
+    private fun handleLocationUpdate(location: Location) {
         val prev = lastLocation
         if (!LocationHelper.isBetterLocation(location, prev)) {
             return
@@ -204,7 +201,8 @@ class RadarService : Service(), LocationListener {
             cameras = cameras,
             baseAlertDistanceMeters = settings.alertDistanceMeters,
             highwayModeAuto = settings.highwayModeAuto,
-            toleranceKmh = settings.speedToleranceKmh
+            toleranceKmh = settings.speedToleranceKmh,
+            quietCityMode = settings.quietCityMode
         )
 
         val nowMs = System.currentTimeMillis()
@@ -238,7 +236,8 @@ class RadarService : Service(), LocationListener {
                     soundMode = settings.soundMode,
                     useAudioFocus = settings.audioFocusEnabled,
                     appLanguage = settings.appLanguage,
-                    voiceLanguage = settings.voiceLanguage
+                    voiceLanguage = settings.voiceLanguage,
+                    muteDuringCall = settings.muteDuringCall
                 )
             }
         }
@@ -421,7 +420,7 @@ class RadarService : Service(), LocationListener {
         }
         currentSessionId = -1L
 
-        runCatching { locationManager.removeUpdates(this) }
+        locationTracker.stop()
         overlayController.hide()
         detector.resetCooldowns()
         RadarStateHolder.update {
@@ -486,7 +485,7 @@ class RadarService : Service(), LocationListener {
     override fun onDestroy() {
         flushSessionToDb()
         serviceScope.cancel()
-        runCatching { locationManager.removeUpdates(this) }
+        locationTracker.stop()
         overlayController.hide()
         audioManager.release()
         RadarStateHolder.update { it.copy(isRunning = false, activeAlert = null, isOverlayActive = false) }

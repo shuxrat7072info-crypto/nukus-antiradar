@@ -450,10 +450,38 @@ object AppStrings {
     }
 
     fun autoStartSetting(l: AppLanguage, on: Boolean) = when (l) {
-        AppLanguage.UZ -> if (on) "Avto-start (Zaryad): ON" else "Avto-start (Zaryad): OFF"
+        AppLanguage.UZ -> if (on) "Avto-start: ON" else "Avto-start: OFF"
         AppLanguage.KAA -> if (on) "Avto-start: ON" else "Avto-start: OFF"
-        AppLanguage.RU -> if (on) "Авто-старт (Заряд): ВКЛ" else "Авто-старт (Заряд): ВЫКЛ"
-        AppLanguage.EN -> if (on) "Auto-start (Power): ON" else "Auto-start (Power): OFF"
+        AppLanguage.RU -> if (on) "Авто-старт: ВКЛ" else "Авто-старт: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Auto-start: ON" else "Auto-start: OFF"
+    }
+
+    fun autoStopSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Zaryadsiz o'chish: ON" else "Zaryadsiz o'chish: OFF"
+        AppLanguage.KAA -> if (on) "Zaryadsız óshiw: ON" else "Zaryadsız óshiw: OFF"
+        AppLanguage.RU -> if (on) "Стоп без заряда: ВКЛ" else "Стоп без заряда: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Power-off stop: ON" else "Power-off stop: OFF"
+    }
+
+    fun quietCitySetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Sokin shahar: ON" else "Sokin shahar: OFF"
+        AppLanguage.KAA -> if (on) "Tınısh qala: ON" else "Tınısh qala: OFF"
+        AppLanguage.RU -> if (on) "Тихий город: ВКЛ" else "Тихий город: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Quiet city: ON" else "Quiet city: OFF"
+    }
+
+    fun muteCallSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Qo'ng'iroqda jim: ON" else "Qo'ng'iroqda jim: OFF"
+        AppLanguage.KAA -> if (on) "Qońırawda tınısh: ON" else "Qońırawda tınısh: OFF"
+        AppLanguage.RU -> if (on) "Тихо при звонке: ВКЛ" else "Тихо при звонке: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Mute in call: ON" else "Mute in call: OFF"
+    }
+
+    fun flashOverspeedSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Ekran miltillashi: ON" else "Ekran miltillashi: OFF"
+        AppLanguage.KAA -> if (on) "Ekran jıltırawı: ON" else "Ekran jıltırawı: OFF"
+        AppLanguage.RU -> if (on) "Мигание экрана: ВКЛ" else "Мигание экрана: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Flash alert: ON" else "Flash alert: OFF"
     }
 
     fun telegramSetting(l: AppLanguage, configured: Boolean) = when (l) {

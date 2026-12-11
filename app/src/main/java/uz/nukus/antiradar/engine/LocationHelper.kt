@@ -1,10 +1,18 @@
 package uz.nukus.antiradar.engine
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Looper
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 
 object LocationHelper {
 
@@ -12,13 +20,12 @@ object LocationHelper {
         if (currentBest == null) return true
 
         val timeDelta = candidate.time - currentBest.time
-        val isSignificantlyNewer = timeDelta > 30_000L
-        val isSignificantlyOlder = timeDelta < -30_000L
+        val isSignificantlyNewer = timeDelta > 20_000L
+        val isSignificantlyOlder = timeDelta < -20_000L
         val isNewer = timeDelta > 0L
 
         if (isSignificantlyNewer) {
-            // Avoid jumping from accurate 20m fix to coarse 800m cell tower unless very stale (>2 min)
-            if (candidate.accuracy > 250f && currentBest.accuracy < 60f && timeDelta < 120_000L) {
+            if (candidate.accuracy > 250f && currentBest.accuracy < 60f && timeDelta < 90_000L) {
                 return false
             }
             return true
@@ -35,7 +42,8 @@ object LocationHelper {
             isMoreAccurate -> true
             isNewer && !isLessAccurate -> true
             isNewer && !isSignificantlyLessAccurate && isSameProvider -> true
-            isNewer && candidate.provider == LocationManager.GPS_PROVIDER && candidate.accuracy <= 40f -> true
+            isNewer && (candidate.provider == "fused" || candidate.provider == LocationManager.GPS_PROVIDER) &&
+                candidate.accuracy <= 40f -> true
             else -> false
         }
     }
@@ -60,26 +68,81 @@ object LocationHelper {
         return best
     }
 
-    @SuppressLint("MissingPermission")
-    fun requestAllUpdates(lm: LocationManager, listener: LocationListener) {
-        runCatching { lm.removeUpdates(listener) }
+    class DualLocationTracker(
+        context: Context,
+        private val intervalMs: Long,
+        private val onFix: (Location) -> Unit
+    ) {
+        private val appCtx = context.applicationContext
+        private val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        private val fusedClient: FusedLocationProviderClient =
+            LocationServices.getFusedLocationProviderClient(appCtx)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        private var bestLoc: Location? = null
+        private var started = false
+
+        private val gmsCallback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                result.lastLocation?.let { handleFix(it) }
+            }
+        }
+
+        private val lmListener = LocationListener { loc -> handleFix(loc) }
+
+        private fun handleFix(loc: Location) {
+            if (isBetterLocation(loc, bestLoc)) {
+                bestLoc = loc
+                onFix(loc)
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun start() {
+            if (started) return
+            started = true
+
+            // 1. Seed immediately from Google Play Fused lastLocation & currentLocation (Wi-Fi + GPS)
             runCatching {
-                if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1500L, 0f, listener)
+                fusedClient.lastLocation.addOnSuccessListener { loc ->
+                    if (loc != null) handleFix(loc)
+                }
+                fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener { loc ->
+                        if (loc != null) handleFix(loc)
+                    }
+                val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
+                    .setMinUpdateIntervalMillis((intervalMs / 2).coerceAtLeast(500L))
+                    .setMinUpdateDistanceMeters(0f)
+                    .build()
+                fusedClient.requestLocationUpdates(req, gmsCallback, Looper.getMainLooper())
+            }
+
+            // 2. Fallback & backup native LocationManager providers
+            getBestLastKnownLocation(lm)?.let { handleFix(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, intervalMs, 0f, lmListener)
+                    }
+                }
+            }
+            runCatching {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, lmListener)
+                }
+            }
+            runCatching {
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(intervalMs, 2500L), 0f, lmListener)
                 }
             }
         }
-        runCatching {
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener)
-            }
-        }
-        runCatching {
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 3000L, 0f, listener)
-            }
+
+        fun stop() {
+            if (!started) return
+            started = false
+            runCatching { fusedClient.removeLocationUpdates(gmsCallback) }
+            runCatching { lm.removeUpdates(lmListener) }
         }
     }
 }

@@ -91,6 +91,22 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_START_POWER, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_START_POWER, value).apply()
 
+    var autoStopOnPower: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_STOP_POWER, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_STOP_POWER, value).apply()
+
+    var quietCityMode: Boolean
+        get() = prefs.getBoolean(KEY_QUIET_CITY, false)
+        set(value) = prefs.edit().putBoolean(KEY_QUIET_CITY, value).apply()
+
+    var muteDuringCall: Boolean
+        get() = prefs.getBoolean(KEY_MUTE_CALL, true)
+        set(value) = prefs.edit().putBoolean(KEY_MUTE_CALL, value).apply()
+
+    var flashOnOverspeed: Boolean
+        get() = prefs.getBoolean(KEY_FLASH_OVERSPEED, true)
+        set(value) = prefs.edit().putBoolean(KEY_FLASH_OVERSPEED, value).apply()
+
     var appLanguage: AppLanguage
         get() = AppLanguage.fromCode(prefs.getString(KEY_APP_LANG, AppLanguage.UZ.code))
         set(value) = prefs.edit().putString(KEY_APP_LANG, value.code).apply()
@@ -134,6 +150,10 @@ class RadarSettings(context: Context) {
         private const val KEY_HUD_MIRROR_MODE = "hud_mirror_mode"
         private const val KEY_AUDIO_FOCUS = "audio_focus_enabled"
         private const val KEY_AUTO_START_POWER = "auto_start_on_power"
+        private const val KEY_AUTO_STOP_POWER = "auto_stop_on_power"
+        private const val KEY_QUIET_CITY = "quiet_city_mode"
+        private const val KEY_MUTE_CALL = "mute_during_call"
+        private const val KEY_FLASH_OVERSPEED = "flash_on_overspeed"
         private const val KEY_APP_LANG = "app_language"
         private const val KEY_VOICE_LANG = "voice_language"
         private const val KEY_TG_BOT_TOKEN = "tg_bot_token"

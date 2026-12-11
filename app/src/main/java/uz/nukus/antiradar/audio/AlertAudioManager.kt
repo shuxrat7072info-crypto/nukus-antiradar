@@ -71,6 +71,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private fun isInPhoneCall(): Boolean {
+        val m = audioManager.mode
+        return m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION
+    }
+
     private fun isLangSupported(locale: Locale): Boolean {
         val res = tts?.isLanguageAvailable(locale) ?: return false
         return res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
@@ -81,9 +86,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         soundMode: SoundMode,
         useAudioFocus: Boolean,
         appLanguage: AppLanguage,
-        voiceLanguage: VoiceLanguage
+        voiceLanguage: VoiceLanguage,
+        muteDuringCall: Boolean = true
     ) {
         if (soundMode == SoundMode.MUTE) return
+        if (muteDuringCall && isInPhoneCall()) return
 
         vibrateForStage(alert.stage)
         if (useAudioFocus) {

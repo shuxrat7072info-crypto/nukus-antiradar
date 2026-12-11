@@ -12,7 +12,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
@@ -127,9 +126,7 @@ class MainActivity : AppCompatActivity() {
     private var lastPreviewLocation: Location? = null
     private var settingsExpanded = true
 
-    private val previewLocationListener = LocationListener { location ->
-        applyPreviewLocation(location)
-    }
+    private lateinit var previewTracker: LocationHelper.DualLocationTracker
 
     private var currentSearchQuery = ""
     private var selectedReportMode = ReportPeriodMode.DAILY
@@ -202,6 +199,9 @@ class MainActivity : AppCompatActivity() {
         settings = RadarSettings(this)
         savedPlaces = SavedPlacesRepository(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        previewTracker = LocationHelper.DualLocationTracker(this, 1500L) { location ->
+            applyPreviewLocation(location)
+        }
 
         seedInitialLocationIfPermitted()
         initDefaultCustomRange()
@@ -417,6 +417,13 @@ class MainActivity : AppCompatActivity() {
                 ),
                 350
             )
+        }
+
+        binding.btnMapZoomIn.setOnClickListener {
+            mapLibreMap?.animateCamera(CameraUpdateFactory.zoomIn(), 280)
+        }
+        binding.btnMapZoomOut.setOnClickListener {
+            mapLibreMap?.animateCamera(CameraUpdateFactory.zoomOut(), 280)
         }
 
         binding.btnMapQuickAdd.setOnClickListener {
@@ -1007,6 +1014,26 @@ class MainActivity : AppCompatActivity() {
             updateSettingsButtons()
         }
 
+        binding.btnAutoStopSetting.setOnClickListener {
+            settings.autoStopOnPower = !settings.autoStopOnPower
+            updateSettingsButtons()
+        }
+
+        binding.btnQuietCitySetting.setOnClickListener {
+            settings.quietCityMode = !settings.quietCityMode
+            updateSettingsButtons()
+        }
+
+        binding.btnMuteCallSetting.setOnClickListener {
+            settings.muteDuringCall = !settings.muteDuringCall
+            updateSettingsButtons()
+        }
+
+        binding.btnFlashOverspeedSetting.setOnClickListener {
+            settings.flashOnOverspeed = !settings.flashOnOverspeed
+            updateSettingsButtons()
+        }
+
         binding.btnTelegramSetting.setOnClickListener { showTelegramSetupDialog() }
         binding.btnGeminiSetting.setOnClickListener { showGeminiSetupDialog() }
         binding.btnAppLangSetting.setOnClickListener { showAppLanguageDialog() }
@@ -1169,6 +1196,19 @@ class MainActivity : AppCompatActivity() {
             binding.tvSpeedKmh.setTextColor(
                 if (alert.isOverspeed) ContextCompat.getColor(this, R.color.accent_red) else primaryTextColor
             )
+            val shouldFlash = alert.isOverspeed && settings.flashOnOverspeed &&
+                ((System.currentTimeMillis() / 350L) % 2L == 0L)
+            if (shouldFlash) {
+                binding.cardAlert.setBackgroundColor(Color.parseColor("#66EF4444"))
+                binding.cardMapHud.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#CC7F1D1D"))
+            } else {
+                if (isNight) {
+                    binding.cardAlert.setBackgroundResource(R.drawable.bg_card_dark)
+                } else {
+                    binding.cardAlert.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_surface_light))
+                }
+                binding.cardMapHud.backgroundTintList = null
+            }
         } else {
             binding.tvAlertLimit.text = "60"
             binding.tvAlertBadge.text = AppStrings.safeBadge(lang)
@@ -1178,6 +1218,12 @@ class MainActivity : AppCompatActivity() {
             binding.tvAlertDistance.setTextColor(secondaryTextColor)
             binding.pbAlertDistance.visibility = View.GONE
             binding.tvSpeedKmh.setTextColor(primaryTextColor)
+            if (isNight) {
+                binding.cardAlert.setBackgroundResource(R.drawable.bg_card_dark)
+            } else {
+                binding.cardAlert.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_surface_light))
+            }
+            binding.cardMapHud.backgroundTintList = null
         }
 
         binding.tvTripDistance.text = String.format(Locale.US, "%.1f km", state.tripDistanceMeters / 1000.0)
@@ -1337,6 +1383,10 @@ class MainActivity : AppCompatActivity() {
             binding.btnAudioFocusSetting,
             binding.btnKeepScreenSetting,
             binding.btnAutoStartSetting,
+            binding.btnAutoStopSetting,
+            binding.btnQuietCitySetting,
+            binding.btnMuteCallSetting,
+            binding.btnFlashOverspeedSetting,
             binding.btnAppLangSetting,
             binding.btnVoiceLangSetting,
             binding.btnPeriodDaily,
@@ -1556,48 +1606,92 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createUserCursorBitmap(): Bitmap {
-        val size = 96
+        val size = 108
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
 
-        // Soft GPS glow ring
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#441F6FEB")
+        // Soft GPS accuracy halo (ContraCam style)
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2A4B5563")
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(cx, cy, 40f, glowPaint)
+        canvas.drawCircle(cx, cy, 48f, haloPaint)
 
-        // 3D-style navigation chevron arrow
-        val arrowPath = Path().apply {
-            moveTo(cx, 12f)
-            lineTo(size - 20f, size - 18f)
-            lineTo(cx, size - 32f)
-            lineTo(20f, size - 18f)
-            close()
-        }
+        // Car dimensions (pointing straight up = 0 deg bearing)
+        val carHalfW = 16f
+        val carTop = cy - 30f
+        val carBottom = cy + 30f
+
+        // Subtle drop shadow
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#66000000")
+            color = Color.parseColor("#55000000")
             style = Paint.Style.FILL
         }
-        canvas.save()
-        canvas.translate(0f, 4f)
-        canvas.drawPath(arrowPath, shadowPaint)
-        canvas.restore()
+        canvas.drawRoundRect(
+            cx - carHalfW,
+            carTop + 3f,
+            cx + carHalfW,
+            carBottom + 3f,
+            10f,
+            10f,
+            shadowPaint
+        )
 
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F5B82E")
+        // Wheels (dark tires tucked into arches)
+        val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1F2937")
             style = Paint.Style.FILL
         }
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 5f
-            strokeJoin = Paint.Join.ROUND
+        canvas.drawRoundRect(cx - carHalfW - 2f, carTop + 9f, cx - carHalfW + 3f, carTop + 21f, 2f, 2f, wheelPaint)
+        canvas.drawRoundRect(cx + carHalfW - 3f, carTop + 9f, cx + carHalfW + 2f, carTop + 21f, 2f, 2f, wheelPaint)
+        canvas.drawRoundRect(cx - carHalfW - 2f, carBottom - 21f, cx - carHalfW + 3f, carBottom - 9f, 2f, 2f, wheelPaint)
+        canvas.drawRoundRect(cx + carHalfW - 3f, carBottom - 21f, cx + carHalfW + 2f, carBottom - 9f, 2f, 2f, wheelPaint)
+
+        // Car body (ContraCam coral/rose car silhouette)
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5A3A3")
+            style = Paint.Style.FILL
         }
-        canvas.drawPath(arrowPath, fillPaint)
-        canvas.drawPath(arrowPath, strokePaint)
+        val bodyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B91C1C")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+        }
+        canvas.drawRoundRect(cx - carHalfW, carTop, cx + carHalfW, carBottom, 11f, 11f, bodyPaint)
+        canvas.drawRoundRect(cx - carHalfW, carTop, cx + carHalfW, carBottom, 11f, 11f, bodyStroke)
+
+        // Cabin dark glass (front windshield + rear glass + side pillars)
+        val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E293B")
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(cx - carHalfW + 3.5f, carTop + 14f, cx + carHalfW - 3.5f, carBottom - 10f, 6f, 6f, glassPaint)
+
+        // Roof panel
+        val roofPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F9BCBC")
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(cx - carHalfW + 5f, carTop + 25f, cx + carHalfW - 5f, carBottom - 17f, 4f, 4f, roofPaint)
+
+        // Front headlights
+        val headlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FEF08A")
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(cx - carHalfW + 3f, carTop + 1.5f, cx - 5f, carTop + 5f, 2f, 2f, headlightPaint)
+        canvas.drawRoundRect(cx + 5f, carTop + 1.5f, cx + carHalfW - 3f, carTop + 5f, 2f, 2f, headlightPaint)
+
+        // Rear taillights
+        val taillightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EF4444")
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(cx - carHalfW + 3f, carBottom - 4f, cx - 6f, carBottom - 1.5f, 1.5f, 1.5f, taillightPaint)
+        canvas.drawRoundRect(cx + 6f, carBottom - 4f, cx + carHalfW - 3f, carBottom - 1.5f, 1.5f, 1.5f, taillightPaint)
+
         return bmp
     }
 
@@ -1621,6 +1715,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnAudioFocusSetting.text = AppStrings.audioFocusSetting(lang, settings.audioFocusEnabled)
         binding.btnKeepScreenSetting.text = AppStrings.keepScreenSetting(lang, settings.keepScreenOn)
         binding.btnAutoStartSetting.text = AppStrings.autoStartSetting(lang, settings.autoStartOnPower)
+        binding.btnAutoStopSetting.text = AppStrings.autoStopSetting(lang, settings.autoStopOnPower)
+        binding.btnQuietCitySetting.text = AppStrings.quietCitySetting(lang, settings.quietCityMode)
+        binding.btnMuteCallSetting.text = AppStrings.muteCallSetting(lang, settings.muteDuringCall)
+        binding.btnFlashOverspeedSetting.text = AppStrings.flashOverspeedSetting(lang, settings.flashOnOverspeed)
         binding.btnTelegramSetting.text = AppStrings.telegramSetting(
             lang,
             settings.telegramBotToken.isNotBlank() && settings.telegramChatId.isNotBlank()
@@ -2150,11 +2248,11 @@ class MainActivity : AppCompatActivity() {
     private fun startPreviewLocationUpdates() {
         if (!hasLocationPermission()) return
         if (RadarStateHolder.state.value.isRunning) return
-        LocationHelper.requestAllUpdates(locationManager, previewLocationListener)
+        previewTracker.start()
     }
 
     private fun stopPreviewLocationUpdates() {
-        runCatching { locationManager.removeUpdates(previewLocationListener) }
+        previewTracker.stop()
     }
 
     private fun applyPreviewLocation(location: Location) {
