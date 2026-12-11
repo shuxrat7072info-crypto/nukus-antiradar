@@ -1205,7 +1205,7 @@ class MainActivity : AppCompatActivity() {
                 if (isNight) {
                     binding.cardAlert.setBackgroundResource(R.drawable.bg_card_dark)
                 } else {
-                    binding.cardAlert.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_surface_light))
+                    binding.cardAlert.setBackgroundColor(ContextCompat.getColor(this, R.color.surface_light))
                 }
                 binding.cardMapHud.backgroundTintList = null
             }
@@ -1221,7 +1221,7 @@ class MainActivity : AppCompatActivity() {
             if (isNight) {
                 binding.cardAlert.setBackgroundResource(R.drawable.bg_card_dark)
             } else {
-                binding.cardAlert.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_surface_light))
+                binding.cardAlert.setBackgroundColor(ContextCompat.getColor(this, R.color.surface_light))
             }
             binding.cardMapHud.backgroundTintList = null
         }
