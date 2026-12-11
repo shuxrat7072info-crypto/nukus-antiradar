@@ -484,6 +484,64 @@ object AppStrings {
         AppLanguage.EN -> if (on) "Flash alert: ON" else "Flash alert: OFF"
     }
 
+    fun vehicleProfileSetting(l: AppLanguage, truck: Boolean) = when (l) {
+        AppLanguage.UZ -> if (truck) "Profil: 🚛 Yuk (max 70)" else "Profil: 🚗 Yengil"
+        AppLanguage.KAA -> if (truck) "Profil: 🚛 Júk (max 70)" else "Profil: 🚗 Jeńil"
+        AppLanguage.RU -> if (truck) "Профиль: 🚛 Грузовой" else "Профиль: 🚗 Легковой"
+        AppLanguage.EN -> if (truck) "Profile: 🚛 Truck (70)" else "Profile: 🚗 Car"
+    }
+
+    fun permissionWizardSetting(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Fon ruxsatnomalari"
+        AppLanguage.KAA -> "Fon ruxsatları"
+        AppLanguage.RU -> "Фон и батарея"
+        AppLanguage.EN -> "Background Setup"
+    }
+
+    fun bgBannerTitle(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Fonda ishlash uchun ruxsat kerak"
+        AppLanguage.KAA -> "Fonda islew ushın ruxsat kerek"
+        AppLanguage.RU -> "Нужно разрешение для работы в фоне"
+        AppLanguage.EN -> "Background Permissions Required"
+    }
+
+    fun bgBannerBody(l: AppLanguage, needBg: Boolean, needBat: Boolean) = when (l) {
+        AppLanguage.UZ -> when {
+            needBg -> "Ilova uchun fonda geolokatsiya o'chirilgan. Fonda radarlarni aniqlash uchun «Har doim ruxsat berish» rejimini yoqing."
+            needBat -> "Samsung / Android uyqu rejimida GPS uzilmasligi uchun «Batareya cheklovisiz» ruxsatini bering."
+            else -> ""
+        }
+        AppLanguage.KAA -> when {
+            needBg -> "Fonda geolokaciya óshirilgen. Fonda radarlardı tabıw ushın «Hár dayım ruxsat beriw» rejimin qosıń."
+            needBat -> "GPS úzilmewi ushın batareya sheklewin óshiriń."
+            else -> ""
+        }
+        AppLanguage.RU -> when {
+            needBg -> "Фоновая геолокация отключена. Включите режим «Разрешить в любом режиме» для работы поверх навигатора."
+            needBat -> "Отключите оптимизацию батареи, чтобы система не закрывала радар в фоне."
+            else -> ""
+        }
+        AppLanguage.EN -> when {
+            needBg -> "Background location is off. Enable \"Allow all the time\" for radar detection in background."
+            needBat -> "Disable battery optimization so Android keeps GPS tracking active."
+            else -> ""
+        }
+    }
+
+    fun btnBgLocationGrant(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Geolokatsiyaga ruxsatnoma"
+        AppLanguage.KAA -> "Geolokaciyaǵa ruxsat"
+        AppLanguage.RU -> "Разрешить геолокацию"
+        AppLanguage.EN -> "Location Permission"
+    }
+
+    fun btnBatteryOptGrant(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Batareya cheklovisiz"
+        AppLanguage.KAA -> "Batareya sheklewsiz"
+        AppLanguage.RU -> "Без экономии батареи"
+        AppLanguage.EN -> "Unrestricted Battery"
+    }
+
     fun telegramSetting(l: AppLanguage, configured: Boolean) = when (l) {
         AppLanguage.UZ -> if (configured) "Telegram guruh: Ulangan" else "Telegram guruh: Sozlash"
         AppLanguage.KAA -> if (configured) "Telegram topar: Qosılǵan" else "Telegram topar: Sazlaw"

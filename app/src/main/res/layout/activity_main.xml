@@ -112,6 +112,78 @@
                 android:orientation="vertical"
                 android:padding="16dp">
 
+                <!-- Background Location & Battery Onboarding Banner (Samsung One UI / Android) -->
+                <LinearLayout
+                    android:id="@+id/cardPermissionBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_overlay_card_warning"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvPermissionBannerTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Fonda ishlash uchun ruxsat kerak"
+                        android:textColor="@color/accent_amber"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvPermissionBannerBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Ilova uchun fonda geolokatsiya o'chirilgan. Fonda radarlarni aniqlash uchun «Har doim ruxsat berish» rejimini yoqing."
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnGrantBgLocation"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="@color/accent_amber"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="8dp"
+                            android:text="Geolokatsiyaga ruxsatnoma"
+                            android:textColor="#0D1117"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            app:cornerRadius="10dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnIgnoreBatteryOpt"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:paddingHorizontal="8dp"
+                            android:text="Batareya cheklovisiz"
+                            android:textColor="@color/text_primary"
+                            android:textSize="11sp"
+                            app:cornerRadius="10dp"
+                            app:strokeColor="@color/accent_amber" />
+                    </LinearLayout>
+                </LinearLayout>
+
                 <!-- Speedometer Card -->
                 <LinearLayout
                     android:id="@+id/cardSpeedometer"
@@ -1253,6 +1325,51 @@
                         android:paddingVertical="4dp"
                         android:text="Zaryadsiz o'chish: OFF"
                         android:textColor="@color/text_primary"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/divider_dark" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnVehicleProfileSetting"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="36dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="4dp"
+                        android:text="Profil: 🚗 Yengil"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/divider_dark" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPermissionWizardSetting"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="36dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="4dp"
+                        android:text="Fon ruxsatnomalari"
+                        android:textColor="@color/accent_amber"
                         android:textSize="11sp"
                         app:strokeColor="@color/divider_dark" />
                 </LinearLayout>

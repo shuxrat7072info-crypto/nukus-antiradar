@@ -215,23 +215,41 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun buildSpeechText(alert: RadarAlert, code: String): String {
-        val limit = alert.camera.speedLimit
+        val limit = alert.effectiveSpeedLimit
         val dist = alert.distanceMeters
+        val rearSuffix = if (alert.isRearPostPass) {
+            when (code) {
+                "ru" -> ", контроль в спину"
+                "en" -> ", rear camera"
+                else -> ", orqadan nazorat"
+            }
+        } else {
+            ""
+        }
+        val avgSuffix = if (alert.avgZoneSpeedKmh > 0) {
+            when (code) {
+                "ru" -> ", средняя скорость ${alert.avgZoneSpeedKmh}"
+                "en" -> ", average speed ${alert.avgZoneSpeedKmh}"
+                else -> ", o'rtacha tezlik ${alert.avgZoneSpeedKmh}"
+            }
+        } else {
+            ""
+        }
         return when (code) {
             "ru" -> when (alert.stage) {
-                AlertStage.OVERSPEED -> "Снизьте скорость! Ограничение $limit"
-                AlertStage.NEAR -> "Внимание! ${alert.camera.type.labelRu}, $dist метров, лимит $limit"
-                AlertStage.FAR -> "Впереди ${alert.camera.type.labelRu}, $dist метров, ограничение $limit"
+                AlertStage.OVERSPEED -> "Снизьте скорость! Ограничение $limit$avgSuffix"
+                AlertStage.NEAR -> "Внимание! ${alert.camera.type.labelRu}, $dist метров, лимит $limit$rearSuffix$avgSuffix"
+                AlertStage.FAR -> "Впереди ${alert.camera.type.labelRu}, $dist метров, ограничение $limit$rearSuffix$avgSuffix"
             }
             "en" -> when (alert.stage) {
-                AlertStage.OVERSPEED -> "Slow down! Speed limit $limit"
-                AlertStage.NEAR -> "Attention! ${alert.camera.type.labelEn}, $dist meters, limit $limit"
-                AlertStage.FAR -> "Ahead ${alert.camera.type.labelEn}, $dist meters, speed limit $limit"
+                AlertStage.OVERSPEED -> "Slow down! Speed limit $limit$avgSuffix"
+                AlertStage.NEAR -> "Attention! ${alert.camera.type.labelEn}, $dist meters, limit $limit$rearSuffix$avgSuffix"
+                AlertStage.FAR -> "Ahead ${alert.camera.type.labelEn}, $dist meters, speed limit $limit$rearSuffix$avgSuffix"
             }
             else -> when (alert.stage) {
-                AlertStage.OVERSPEED -> "Diqqat! Tezlikni pasaytiring, cheklov $limit"
-                AlertStage.NEAR -> "Yaqinlashdi! ${alert.camera.type.labelUz}, $dist metr, cheklov $limit"
-                AlertStage.FAR -> "Oldinda ${alert.camera.type.labelUz}, $dist metr, cheklov $limit"
+                AlertStage.OVERSPEED -> "Diqqat! Tezlikni pasaytiring, cheklov $limit$avgSuffix"
+                AlertStage.NEAR -> "Yaqinlashdi! ${alert.camera.type.labelUz}, $dist metr, cheklov $limit$rearSuffix$avgSuffix"
+                AlertStage.FAR -> "Oldinda ${alert.camera.type.labelUz}, $dist metr, cheklov $limit$rearSuffix$avgSuffix"
             }
         }
     }

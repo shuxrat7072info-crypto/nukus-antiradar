@@ -3,6 +3,7 @@ package uz.nukus.antiradar.engine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.model.RadarCamera
 
 enum class AlertStage {
@@ -18,7 +19,10 @@ data class RadarAlert(
     val stage: AlertStage,
     val isOverspeed: Boolean,
     val shouldTriggerSound: Boolean,
-    val effectiveRangeMeters: Int
+    val effectiveRangeMeters: Int,
+    val effectiveSpeedLimit: Int = camera.speedLimit,
+    val avgZoneSpeedKmh: Int = -1,
+    val isRearPostPass: Boolean = false
 )
 
 data class RadarUiState(
@@ -34,6 +38,8 @@ data class RadarUiState(
     val cameraCount: Int = 0,
     val isOverlayActive: Boolean = false,
     val isHighwayRangeActive: Boolean = false,
+    val isTruckMode: Boolean = false,
+    val soundMode: SoundMode = SoundMode.VOICE_AND_BEEP,
     val tripDistanceMeters: Double = 0.0,
     val maxSpeedKmh: Int = 0,
     val avgSpeedKmh: Int = 0,

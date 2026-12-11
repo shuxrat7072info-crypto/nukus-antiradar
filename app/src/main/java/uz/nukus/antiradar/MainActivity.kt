@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -141,6 +142,7 @@ class MainActivity : AppCompatActivity() {
     ) { results ->
         val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             hasLocationPermission()
+        refreshPermissionBanner()
         if (fineGranted) {
             startRadarService()
         } else {
@@ -150,6 +152,21 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_LONG
             ).show()
         }
+    }
+
+    private val bgLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshPermissionBanner()
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            openAppSettingsForBgLocation()
+        }
+    }
+
+    private val batteryOptLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshPermissionBanner()
     }
 
     private val overlayPermissionLauncher = registerForActivityResult(
@@ -267,6 +284,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupRadarControls() {
+        refreshPermissionBanner()
+        binding.btnGrantBgLocation.setOnClickListener {
+            requestBackgroundLocationFlow()
+        }
+        binding.btnIgnoreBatteryOpt.setOnClickListener {
+            requestIgnoreBatteryOptimization()
+        }
+
         updateSoundButtonLabel()
         binding.btnSoundMode.setOnClickListener {
             val next = when (settings.soundMode) {
@@ -1034,6 +1059,17 @@ class MainActivity : AppCompatActivity() {
             updateSettingsButtons()
         }
 
+        binding.btnVehicleProfileSetting.setOnClickListener {
+            settings.truckMode = !settings.truckMode
+            RadarStateHolder.update { it.copy(isTruckMode = settings.truckMode) }
+            updateSettingsButtons()
+            renderRadarUi(RadarStateHolder.state.value)
+        }
+
+        binding.btnPermissionWizardSetting.setOnClickListener {
+            showPermissionWizardDialog()
+        }
+
         binding.btnTelegramSetting.setOnClickListener { showTelegramSetupDialog() }
         binding.btnGeminiSetting.setOnClickListener { showGeminiSetupDialog() }
         binding.btnAppLangSetting.setOnClickListener { showAppLanguageDialog() }
@@ -1175,19 +1211,23 @@ class MainActivity : AppCompatActivity() {
                 this,
                 if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
             )
-            binding.tvAlertLimit.text = alert.camera.speedLimit.toString()
+            binding.tvAlertLimit.text = alert.effectiveSpeedLimit.toString()
             val stageTag = when (alert.stage) {
                 AlertStage.OVERSPEED -> AppStrings.overspeedTag(lang)
                 AlertStage.NEAR -> AppStrings.nearTag(lang)
                 AlertStage.FAR -> AppStrings.farTag(lang)
             }
-            binding.tvAlertBadge.text = "$stageTag • ${alert.camera.type.shortBadge}"
+            binding.tvAlertBadge.text = when {
+                alert.avgZoneSpeedKmh > 0 -> "$stageTag • ${alert.camera.type.shortBadge} • O'rt: ${alert.avgZoneSpeedKmh} km/h"
+                alert.isRearPostPass -> "$stageTag • ORQADAN"
+                else -> "$stageTag • ${alert.camera.type.shortBadge}"
+            }
             binding.tvAlertBadge.setTextColor(accentColor)
             binding.tvAlertTitle.text = "${alert.camera.name} • ${AppStrings.cameraLabel(alert.camera.type, lang)}"
-            binding.tvAlertDistance.text = if (alert.isOverspeed) {
-                AppStrings.slowDownText(lang, alert.distanceMeters)
-            } else {
-                AppStrings.approachText(lang, alert.distanceMeters, alert.camera.speedLimit)
+            binding.tvAlertDistance.text = when {
+                alert.isOverspeed -> AppStrings.slowDownText(lang, alert.distanceMeters)
+                alert.isRearPostPass -> "Orqadan nazorat: +${alert.distanceMeters} m"
+                else -> AppStrings.approachText(lang, alert.distanceMeters, alert.effectiveSpeedLimit)
             }
             binding.tvAlertDistance.setTextColor(accentColor)
             binding.pbAlertDistance.visibility = View.VISIBLE
@@ -1248,13 +1288,17 @@ class MainActivity : AppCompatActivity() {
         binding.tvMapHudSpeed.text = state.speedKmh.toString()
         if (alert != null) {
             binding.tvMapHudLimit.visibility = View.VISIBLE
-            binding.tvMapHudLimit.text = alert.camera.speedLimit.toString()
+            binding.tvMapHudLimit.text = alert.effectiveSpeedLimit.toString()
             val hudColor = ContextCompat.getColor(
                 this,
                 if (alert.isOverspeed) R.color.accent_red else R.color.accent_amber
             )
             binding.tvMapHudSpeed.setTextColor(hudColor)
-            binding.tvMapZoomHint.text = "${alert.distanceMeters} m • ${alert.camera.type.shortBadge}"
+            binding.tvMapZoomHint.text = when {
+                alert.avgZoneSpeedKmh > 0 -> "O'rt: ${alert.avgZoneSpeedKmh} km/h • ${alert.camera.type.shortBadge}"
+                alert.isRearPostPass -> "Orqadan +${alert.distanceMeters} m • ${alert.camera.type.shortBadge}"
+                else -> "${alert.distanceMeters} m • ${alert.camera.type.shortBadge}"
+            }
             binding.tvMapZoomHint.setTextColor(hudColor)
         } else {
             binding.tvMapHudLimit.visibility = View.GONE
@@ -1387,6 +1431,8 @@ class MainActivity : AppCompatActivity() {
             binding.btnQuietCitySetting,
             binding.btnMuteCallSetting,
             binding.btnFlashOverspeedSetting,
+            binding.btnVehicleProfileSetting,
+            binding.btnPermissionWizardSetting,
             binding.btnAppLangSetting,
             binding.btnVoiceLangSetting,
             binding.btnPeriodDaily,
@@ -1719,6 +1765,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnQuietCitySetting.text = AppStrings.quietCitySetting(lang, settings.quietCityMode)
         binding.btnMuteCallSetting.text = AppStrings.muteCallSetting(lang, settings.muteDuringCall)
         binding.btnFlashOverspeedSetting.text = AppStrings.flashOverspeedSetting(lang, settings.flashOnOverspeed)
+        binding.btnVehicleProfileSetting.text = AppStrings.vehicleProfileSetting(lang, settings.truckMode)
+        binding.btnPermissionWizardSetting.text = AppStrings.permissionWizardSetting(lang)
         binding.btnTelegramSetting.text = AppStrings.telegramSetting(
             lang,
             settings.telegramBotToken.isNotBlank() && settings.telegramChatId.isNotBlank()
@@ -2211,6 +2259,105 @@ class MainActivity : AppCompatActivity() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasBackgroundLocationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun isBatteryOptimizationIgnored(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun refreshPermissionBanner() {
+        val needFg = !hasLocationPermission()
+        val needBg = !hasBackgroundLocationPermission()
+        val needBat = !isBatteryOptimizationIgnored()
+        val lang = settings.appLanguage
+
+        if (!needFg && !needBg && !needBat) {
+            binding.cardPermissionBanner.visibility = View.GONE
+            return
+        }
+
+        binding.cardPermissionBanner.visibility = View.VISIBLE
+        binding.tvPermissionBannerTitle.text = AppStrings.bgBannerTitle(lang)
+        binding.tvPermissionBannerBody.text = AppStrings.bgBannerBody(lang, needFg || needBg, needBat)
+        binding.btnGrantBgLocation.text = AppStrings.btnBgLocationGrant(lang)
+        binding.btnIgnoreBatteryOpt.text = AppStrings.btnBatteryOptGrant(lang)
+        binding.btnGrantBgLocation.visibility = if (needFg || needBg) View.VISIBLE else View.GONE
+        binding.btnIgnoreBatteryOpt.visibility = if (needBat) View.VISIBLE else View.GONE
+    }
+
+    private fun requestBackgroundLocationFlow() {
+        if (!hasLocationPermission()) {
+            requestPermissionsAndStart()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            openAppSettingsForBgLocation()
+        } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        } else {
+            refreshPermissionBanner()
+        }
+    }
+
+    private fun openAppSettingsForBgLocation() {
+        Toast.makeText(
+            this,
+            "«Ruxsatlar → Joylashuv → Har doim ruxsat berish» ni tanlang",
+            Toast.LENGTH_LONG
+        ).show()
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+    }
+
+    private fun requestIgnoreBatteryOptimization() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            batteryOptLauncher.launch(intent)
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+    }
+
+    private fun showPermissionWizardDialog() {
+        val fgOk = hasLocationPermission()
+        val bgOk = hasBackgroundLocationPermission()
+        val batOk = isBatteryOptimizationIgnored()
+        val ovOk = Settings.canDrawOverlays(this)
+        val msg = buildString {
+            appendLine("1. Oldingi fon GPS: ${if (fgOk) "✅ Ruxsat berilgan" else "❌ Ruxsat yo'q"}")
+            appendLine("2. Fonda geolokatsiya («Har doim»): ${if (bgOk) "✅ Yoqilgan" else "⚠️ O'chirilgan"}")
+            appendLine("3. Batareya cheklovisiz (One UI): ${if (batOk) "✅ Yoqilgan" else "⚠️ Cheklangan"}")
+            append("4. Boshqa ilovalar ustida ko'rsatish: ${if (ovOk) "✅ Ruxsat berilgan" else "⚠️ Ruxsat yo'q"}")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(AppStrings.permissionWizardSetting(settings.appLanguage))
+            .setMessage(msg)
+            .setPositiveButton("Geolokatsiya") { _, _ -> requestBackgroundLocationFlow() }
+            .setNeutralButton("Batareya") { _, _ -> requestIgnoreBatteryOptimization() }
+            .setNegativeButton("Yopish", null)
+            .show()
+    }
+
     private fun requestPermissionsAndStart() {
         val perms = mutableListOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
@@ -2290,6 +2437,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         binding.mapView.onResume()
         applyThemeMode()
+        refreshPermissionBanner()
         seedInitialLocationIfPermitted()
         startPreviewLocationUpdates()
     }

@@ -78,7 +78,15 @@ class RadarService : Service() {
         reportRepo = TripReportRepository.getInstance(this)
         settings = RadarSettings(this)
         audioManager = AlertAudioManager(this)
-        overlayController = OverlayController(this) { quickAddCurrentLocation() }
+        overlayController = OverlayController(
+            context = this,
+            onAddFixedCamera = { quickAddCurrentLocation(CameraType.SPEED) },
+            onAddPolicePost = { quickAddCurrentLocation(CameraType.POLICE_POST) },
+            onAddMobileTripod = { quickAddCurrentLocation(CameraType.MOBILE_ZONE) },
+            onToggleMute = { toggleMuteFromOverlay() },
+            onPowerOff = { stopRadar() },
+            onToggleVehicleProfile = { toggleVehicleProfileFromOverlay() }
+        )
         createNotificationChannel()
     }
 
@@ -143,7 +151,9 @@ class RadarService : Service() {
                     it.copy(
                         isRunning = true,
                         cameraCount = repository.cameras.value.size,
-                        isOverlayActive = overlayController.isShowing()
+                        isOverlayActive = overlayController.isShowing(),
+                        isTruckMode = settings.truckMode,
+                        soundMode = settings.soundMode
                     )
                 }
             }
@@ -202,7 +212,8 @@ class RadarService : Service() {
             baseAlertDistanceMeters = settings.alertDistanceMeters,
             highwayModeAuto = settings.highwayModeAuto,
             toleranceKmh = settings.speedToleranceKmh,
-            quietCityMode = settings.quietCityMode
+            quietCityMode = settings.quietCityMode,
+            truckMode = settings.truckMode
         )
 
         val nowMs = System.currentTimeMillis()
@@ -265,6 +276,8 @@ class RadarService : Service() {
                 cameraCount = cameras.size,
                 isOverlayActive = overlayController.isShowing(),
                 isHighwayRangeActive = highwayActive,
+                isTruckMode = settings.truckMode,
+                soundMode = settings.soundMode,
                 tripDistanceMeters = tripDistanceMeters,
                 maxSpeedKmh = maxSpeedKmh,
                 avgSpeedKmh = avgSpeed,
@@ -383,19 +396,53 @@ class RadarService : Service() {
         }
     }
 
-    private fun quickAddCurrentLocation() {
+    private fun quickAddCurrentLocation(camType: CameraType = CameraType.SPEED) {
         val state = RadarStateHolder.state.value
         val bearing = if (state.bearing >= 0f) state.bearing.toDouble() else -1.0
+        val label = when (camType) {
+            CameraType.POLICE_POST -> "${state.detectedRegion} • YPX Post"
+            CameraType.MOBILE_ZONE -> "${state.detectedRegion} • Mobil uchoyoq"
+            else -> "${state.detectedRegion} • Mening kameram (60)"
+        }
         repository.addCamera(
             lat = state.latitude,
             lon = state.longitude,
             speedLimit = 60,
             bearing = bearing,
-            type = CameraType.SPEED,
-            name = "${state.detectedRegion} • Mening kameram (60)"
+            type = camType,
+            name = label
         )
         RadarStateHolder.update { it.copy(cameraCount = repository.cameras.value.size) }
-        Toast.makeText(this, "Nuqta bazaga qo'shildi (60 km/h)", Toast.LENGTH_SHORT).show()
+        val toastText = when (camType) {
+            CameraType.POLICE_POST -> "YPX posti qo'shildi"
+            CameraType.MOBILE_ZONE -> "Mobil uchoyoq qo'shildi"
+            else -> "Statsionar kamera qo'shildi (60 km/h)"
+        }
+        Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun toggleMuteFromOverlay() {
+        val next = if (settings.soundMode == SoundMode.MUTE) SoundMode.VOICE_AND_BEEP else SoundMode.MUTE
+        settings.soundMode = next
+        RadarStateHolder.update { it.copy(soundMode = next) }
+        overlayController.update(RadarStateHolder.state.value)
+        Toast.makeText(
+            this,
+            if (next == SoundMode.MUTE) "Ovoz vaqtincha o'chirildi" else "Ovozli ogohlantirish yoqildi",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun toggleVehicleProfileFromOverlay() {
+        val nextTruck = !settings.truckMode
+        settings.truckMode = nextTruck
+        RadarStateHolder.update { it.copy(isTruckMode = nextTruck) }
+        overlayController.update(RadarStateHolder.state.value)
+        Toast.makeText(
+            this,
+            if (nextTruck) "Profil: Yuk avtomobili (max 70)" else "Profil: Yengil avtomobil",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun stopRadar() {

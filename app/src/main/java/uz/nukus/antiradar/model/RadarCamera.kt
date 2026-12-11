@@ -2,6 +2,18 @@ package uz.nukus.antiradar.model
 
 import org.json.JSONObject
 
+enum class BeamDirection {
+    FRONT,
+    BOTH,
+    REAR;
+
+    companion object {
+        fun fromString(value: String?): BeamDirection {
+            return entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: FRONT
+        }
+    }
+}
+
 enum class CameraType(
     val labelUz: String,
     val labelKaa: String,
@@ -14,8 +26,10 @@ enum class CameraType(
     LANE_CAM("Chiziq / Yo'lak", "Sızıq / Jolaq kamerası", "CHIZIQ", "Камера полосы", "Lane Camera"),
     NO_STOP("To'xtash taqiqlangan", "Toqtaw qadaǵan", "NO STOP", "Камера остановки", "No Stopping"),
     SCHOOL_ZONE("Maktab hududi (30)", "Mektep aymaǵı (30)", "MAKTAB", "Школьная зона", "School Zone (30)"),
-    MOBILE_ZONE("Ko'chma radar ehtimoli", "Kóshpeli radar itimalı", "MOBIL", "Мобильный радар", "Mobile Radar"),
-    AVERAGE_ZONE("O'rtacha tezlik hududi", "Ortasha tezlik aymaǵı", "HUDUD", "Контроль средней скорости", "Average Speed Zone");
+    MOBILE_ZONE("Mobil uchoyoq / Ko'chma", "Kóshpeli úshayaq / radar", "MOBIL", "Мобильный / Тренога", "Mobile / Tripod"),
+    AVERAGE_ZONE("O'rtacha tezlik (Avtodoriya)", "Ortasha tezlik (Avtodoriya)", "AVTODORIYA", "Средняя скорость", "Average Speed Zone"),
+    POLICE_POST("YPX / Politsiya posti", "JPX / Politsiya postı", "YPX POST", "Пост ДПС / ГАИ", "Police Post"),
+    DUMMY_RADAR("Radar mulyaji", "Radar mulyajı", "MULYAJ", "Муляж радара", "Dummy Radar");
 
     companion object {
         fun fromString(value: String?): CameraType {
@@ -33,8 +47,15 @@ data class RadarCamera(
     val bearing: Double = -1.0,
     val type: CameraType = CameraType.SPEED,
     val name: String = "Tezlik radari",
-    val source: String = "user"
+    val source: String = "user",
+    val beamDirection: BeamDirection = BeamDirection.FRONT,
+    val pairId: String = ""
 ) {
+    fun effectiveSpeedLimit(truckMode: Boolean): Int {
+        if (!truckMode) return speedLimit
+        return if (speedLimit > 70) 70 else speedLimit
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("lat", lat)
@@ -44,6 +65,8 @@ data class RadarCamera(
         put("type", type.name)
         put("name", name)
         put("source", source)
+        if (beamDirection != BeamDirection.FRONT) put("beamDirection", beamDirection.name)
+        if (pairId.isNotBlank()) put("pairId", pairId)
     }
 
     companion object {
@@ -56,7 +79,9 @@ data class RadarCamera(
                 bearing = obj.optDouble("bearing", -1.0),
                 type = CameraType.fromString(obj.optString("type", "SPEED")),
                 name = obj.optString("name", "Tezlik radari"),
-                source = obj.optString("source", "osm")
+                source = obj.optString("source", "osm"),
+                beamDirection = BeamDirection.fromString(obj.optString("beamDirection", "FRONT")),
+                pairId = obj.optString("pairId", "")
             )
         }
     }
