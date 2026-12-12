@@ -19,7 +19,8 @@ import java.net.URL
 
 class CameraRepository private constructor(private val context: Context) {
 
-    private val dbFile = File(context.filesDir, "uz_cameras_local_v3.json")
+    private val dbFile = File(context.filesDir, "uz_cameras_local_v4.json")
+    private val prevDbFileV3 = File(context.filesDir, "uz_cameras_local_v3.json")
     private val prevDbFileV2 = File(context.filesDir, "uz_cameras_local_v2.json")
     private val legacyDbFile = File(context.filesDir, "nukus_cameras_local.json")
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -40,7 +41,7 @@ class CameraRepository private constructor(private val context: Context) {
         } else {
             val assetsList = loadFromAssets()
             val savedUserCams = ArrayList<RadarCamera>()
-            for (oldFile in listOf(prevDbFileV2, legacyDbFile)) {
+            for (oldFile in listOf(prevDbFileV3, prevDbFileV2, legacyDbFile)) {
                 if (oldFile.exists()) {
                     runCatching {
                         parseJsonArray(oldFile.readText(Charsets.UTF_8))

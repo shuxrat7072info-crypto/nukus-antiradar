@@ -67,6 +67,7 @@ import org.maplibre.android.offline.OfflineRegionStatus
 import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -617,23 +618,30 @@ class MainActivity : AppCompatActivity() {
             AppLanguage.UZ -> Expression.coalesce(
                 Expression.get("name:uz"),
                 Expression.get("name:latin"),
-                Expression.get("name")
+                Expression.get("name"),
+                Expression.get("name_en"),
+                Expression.get("name:nonlatin")
             )
             AppLanguage.KAA -> Expression.coalesce(
                 Expression.get("name:kaa"),
-                Expression.get("name:uz"),
+                Expression.get("name:kk"),
                 Expression.get("name:latin"),
-                Expression.get("name")
-            )
-            AppLanguage.RU -> Expression.coalesce(
-                Expression.get("name:ru"),
                 Expression.get("name"),
                 Expression.get("name:nonlatin")
             )
+            AppLanguage.RU -> Expression.coalesce(
+                Expression.get("name:ru"),
+                Expression.get("name:nonlatin"),
+                Expression.get("name"),
+                Expression.get("name_en"),
+                Expression.get("name:latin")
+            )
             AppLanguage.EN -> Expression.coalesce(
+                Expression.get("name_en"),
                 Expression.get("name:en"),
                 Expression.get("name:latin"),
-                Expression.get("name")
+                Expression.get("name"),
+                Expression.get("name:nonlatin")
             )
         }
 
@@ -651,25 +659,46 @@ class MainActivity : AppCompatActivity() {
 
         var foundHouseLayer = false
         for (layer in style.layers) {
+            val idLow = layer.id.lowercase(Locale.US)
+            if (layer is FillLayer && idLow.contains("building")) {
+                // Keep 2D building footprints visible at all close zoom levels (liberty cuts off at 14)
+                layer.maxZoom = 24.0f
+                layer.setProperties(
+                    PropertyFactory.fillColor(if (isNight) Color.parseColor("#2A3241") else Color.parseColor("#E3DDD5")),
+                    PropertyFactory.fillOutlineColor(if (isNight) Color.parseColor("#3B4659") else Color.parseColor("#B8AFA4"))
+                )
+                continue
+            }
+
             val sl = layer as? SymbolLayer ?: continue
             if (sl.id in customIds) continue
             val srcLayer = runCatching { sl.sourceLayer }.getOrNull().orEmpty()
-            val idLow = sl.id.lowercase(Locale.US)
 
             if (srcLayer == "housenumber" || idLow.contains("house")) {
                 foundHouseLayer = true
-                sl.minZoom = 14.5f
+                sl.minZoom = 14.0f
                 sl.setProperties(
                     PropertyFactory.visibility(Property.VISIBLE),
-                    PropertyFactory.textColor(if (isNight) Color.parseColor("#E5E7EB") else Color.parseColor("#1F2937")),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textColor(if (isNight) Color.parseColor("#F3F4F6") else Color.parseColor("#374151")),
                     PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE),
                     PropertyFactory.textHaloWidth(2.0f)
                 )
                 continue
             }
 
-            if (idLow.contains("shield") || idLow.contains("ref") || idLow.contains("number")) {
+            if (idLow.contains("shield") ||
+                idLow.contains("ref") ||
+                idLow.contains("number") ||
+                idLow.contains("motorway") ||
+                idLow.contains("arrow") ||
+                idLow.contains("one_way") ||
+                idLow.contains("oneway")
+            ) {
                 continue
+            }
+            if (sl.id == "highway-name-minor") {
+                sl.minZoom = 14.2f
             }
             if (srcLayer in translatableSourceLayers) {
                 sl.setProperties(PropertyFactory.textField(labelExpr))
@@ -682,16 +711,25 @@ class MainActivity : AppCompatActivity() {
             if (existing == null) {
                 val houseLayer = SymbolLayer(LAYER_HOUSE_NUMBERS, vectorSourceId).apply {
                     sourceLayer = "housenumber"
-                    minZoom = 14.5f
+                    minZoom = 14.0f
                     setProperties(
-                        PropertyFactory.textField(Expression.toString(Expression.get("housenumber"))),
-                        PropertyFactory.textSize(12.5f),
-                        PropertyFactory.textColor(if (isNight) Color.parseColor("#E5E7EB") else Color.parseColor("#1F2937")),
+                        PropertyFactory.textField(Expression.get("housenumber")),
+                        PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                        PropertyFactory.textSize(
+                            Expression.interpolate(
+                                Expression.linear(),
+                                Expression.zoom(),
+                                Expression.stop(14, 9.5f),
+                                Expression.stop(16, 11.5f),
+                                Expression.stop(18, 13.0f)
+                            )
+                        ),
+                        PropertyFactory.textColor(if (isNight) Color.parseColor("#F3F4F6") else Color.parseColor("#374151")),
                         PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE),
                         PropertyFactory.textHaloWidth(2.0f),
                         PropertyFactory.textAllowOverlap(false),
                         PropertyFactory.textIgnorePlacement(false),
-                        PropertyFactory.textPadding(2f)
+                        PropertyFactory.textPadding(3f)
                     )
                 }
                 if (style.getLayer(LAYER_CAM_DOTS) != null) {
@@ -701,7 +739,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 existing.setProperties(
-                    PropertyFactory.textColor(if (isNight) Color.parseColor("#E5E7EB") else Color.parseColor("#1F2937")),
+                    PropertyFactory.textColor(if (isNight) Color.parseColor("#F3F4F6") else Color.parseColor("#374151")),
                     PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE)
                 )
             }
@@ -731,7 +769,15 @@ class MainActivity : AppCompatActivity() {
             style.addLayer(
                 SymbolLayer(LAYER_CAM_ICONS, SRC_CAMERAS).withProperties(
                     PropertyFactory.iconImage(Expression.get("icon")),
-                    PropertyFactory.iconSize(0.9f),
+                    PropertyFactory.iconSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(12, 0.72f),
+                            Expression.stop(15, 0.85f),
+                            Expression.stop(18, 0.95f)
+                        )
+                    ),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true)
                 ).apply {
@@ -866,7 +912,34 @@ class MainActivity : AppCompatActivity() {
             val (fc, neededIcons) = withContext(Dispatchers.Default) {
                 val features = ArrayList<Feature>(cameras.size)
                 val iconSpecs = HashMap<String, Triple<Int, CameraType, Boolean>>()
+                // Visually collapse opposite-direction/duplicate cameras within 30m so rings don't overlap on the map
+                // while preserving every directional entry in CameraRepository for alerts.
+                val placedGrid = HashMap<Long, MutableList<RadarCamera>>()
                 for (cam in cameras) {
+                    val cy = kotlin.math.floor(cam.lat / 0.00030).toLong()
+                    val cx = kotlin.math.floor(cam.lon / 0.00038).toLong()
+                    var visuallyDuplicate = false
+                    if (cam.source != "user") {
+                        outer@ for (dy in -1L..1L) {
+                            for (dx in -1L..1L) {
+                                val cellKey = ((cy + dy) shl 32) xor ((cx + dx) and 0xffffffffL)
+                                val bucket = placedGrid[cellKey] ?: continue
+                                for (existing in bucket) {
+                                    if (existing.speedLimit == cam.speedLimit &&
+                                        existing.type == cam.type &&
+                                        GeoUtils.distanceMeters(cam.lat, cam.lon, existing.lat, existing.lon) <= 30.0
+                                    ) {
+                                        visuallyDuplicate = true
+                                        break@outer
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (visuallyDuplicate) continue
+                    val ownKey = (cy shl 32) xor (cx and 0xffffffffL)
+                    placedGrid.getOrPut(ownKey) { ArrayList(2) }.add(cam)
+
                     val isUser = cam.source == "user"
                     val iconKey = "cam_${cam.speedLimit}_${cam.type.name}_$isUser"
                     iconSpecs.putIfAbsent(iconKey, Triple(cam.speedLimit, cam.type, isUser))
@@ -914,17 +987,21 @@ class MainActivity : AppCompatActivity() {
                     val cls = f.getStringProperty("class").orEmpty()
                     val nm = when (appLang) {
                         AppLanguage.RU -> f.getStringProperty("name:ru")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:nonlatin")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
                         AppLanguage.KAA -> f.getStringProperty("name:kaa")?.takeIf { it.isNotBlank() }
-                            ?: f.getStringProperty("name:uz")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:kk")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
                         AppLanguage.EN -> f.getStringProperty("name:en")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name_en")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
                         AppLanguage.UZ -> f.getStringProperty("name:uz")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
                             ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name_en")?.takeIf { it.isNotBlank() }
                     }
                     if (nm != null && (cls.contains("road") || cls.contains("street") || f.hasProperty("ref") || f.hasProperty("oneway"))) {
                         nm
