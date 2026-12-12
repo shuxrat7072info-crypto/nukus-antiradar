@@ -549,6 +549,132 @@ object AppStrings {
         AppLanguage.EN -> if (on) "Seatbelt / 2h rest: ON" else "Seatbelt / 2h rest: OFF"
     }
 
+    fun tripMaxLabel(l: AppLanguage, speed: Int) = when (l) {
+        AppLanguage.UZ -> "Maks: $speed"
+        AppLanguage.KAA -> "Maks: $speed"
+        AppLanguage.RU -> "Макс: $speed"
+        AppLanguage.EN -> "Max: $speed"
+    }
+
+    fun tripAvgLabel(l: AppLanguage, speed: Int) = when (l) {
+        AppLanguage.UZ -> "O'rt: $speed"
+        AppLanguage.KAA -> "Ort: $speed"
+        AppLanguage.RU -> "Сред: $speed"
+        AppLanguage.EN -> "Avg: $speed"
+    }
+
+    fun tripCamLabel(l: AppLanguage, count: Int) = when (l) {
+        AppLanguage.UZ -> "Kam: $count"
+        AppLanguage.KAA -> "Kam: $count"
+        AppLanguage.RU -> "Кам: $count"
+        AppLanguage.EN -> "Cam: $count"
+    }
+
+    fun profileCityLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Shahar"
+        AppLanguage.KAA -> "Qala"
+        AppLanguage.RU -> "Город"
+        AppLanguage.EN -> "City"
+    }
+
+    fun profileHighwayLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Trassa"
+        AppLanguage.KAA -> "Trassa"
+        AppLanguage.RU -> "Трасса"
+        AppLanguage.EN -> "Highway"
+    }
+
+    fun profileQuietLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Sokin"
+        AppLanguage.KAA -> "Tınısh"
+        AppLanguage.RU -> "Тихий"
+        AppLanguage.EN -> "Quiet"
+    }
+
+    fun btnMapQuickAddLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "+ Kamera"
+        AppLanguage.KAA -> "+ Kamera"
+        AppLanguage.RU -> "+ Камера"
+        AppLanguage.EN -> "+ Camera"
+    }
+
+    fun periodDailyLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Kunlik"
+        AppLanguage.KAA -> "Kúnlik"
+        AppLanguage.RU -> "День"
+        AppLanguage.EN -> "Daily"
+    }
+
+    fun periodWeeklyLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Haftalik"
+        AppLanguage.KAA -> "Háptelik"
+        AppLanguage.RU -> "Неделя"
+        AppLanguage.EN -> "Weekly"
+    }
+
+    fun periodMonthlyLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Oylik"
+        AppLanguage.KAA -> "Aylıq"
+        AppLanguage.RU -> "Месяц"
+        AppLanguage.EN -> "Monthly"
+    }
+
+    fun periodCustomLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Davr ▾"
+        AppLanguage.KAA -> "Dáwir ▾"
+        AppLanguage.RU -> "Период ▾"
+        AppLanguage.EN -> "Range ▾"
+    }
+
+    fun flagDragHint(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Bayroqchani surish mumkin"
+        AppLanguage.KAA -> "Jalańdı jıljıtıw múmkin"
+        AppLanguage.RU -> "Флажок можно двигать"
+        AppLanguage.EN -> "Drag flag to move point"
+    }
+
+    fun scoreLabel(l: AppLanguage, score: Int) = when (l) {
+        AppLanguage.UZ -> "Reyting: $score/100"
+        AppLanguage.KAA -> "Reyting: $score/100"
+        AppLanguage.RU -> "Рейтинг: $score/100"
+        AppLanguage.EN -> "Score: $score/100"
+    }
+
+    fun chartTitleLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Hisobot grafigi (.PNG)"
+        AppLanguage.KAA -> "Esabat grafigi (.PNG)"
+        AppLanguage.RU -> "График отчёта (.PNG)"
+        AppLanguage.EN -> "Report Chart (.PNG)"
+    }
+
+    fun savePngLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "🖼 PNG saqlash"
+        AppLanguage.KAA -> "🖼 PNG saqlaw"
+        AppLanguage.RU -> "🖼 Сохранить PNG"
+        AppLanguage.EN -> "🖼 Save PNG"
+    }
+
+    fun dailyTitleLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Kunlar kesimi"
+        AppLanguage.KAA -> "Kúnler kesimi"
+        AppLanguage.RU -> "По дням"
+        AppLanguage.EN -> "Daily breakdown"
+    }
+
+    fun sendTelegramLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Telegram guruhga yuborish"
+        AppLanguage.KAA -> "Telegram toparǵa jiberiw"
+        AppLanguage.RU -> "Отправить в Telegram"
+        AppLanguage.EN -> "Send to Telegram"
+    }
+
+    fun configBtnLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Sozlash"
+        AppLanguage.KAA -> "Sazlaw"
+        AppLanguage.RU -> "Настр."
+        AppLanguage.EN -> "Setup"
+    }
+
     fun telegramSetting(l: AppLanguage, configured: Boolean) = when (l) {
         AppLanguage.UZ -> if (configured) "Telegram guruh: Ulangan" else "Telegram guruh: Sozlash"
         AppLanguage.KAA -> if (configured) "Telegram topar: Qosılǵan" else "Telegram topar: Sazlaw"

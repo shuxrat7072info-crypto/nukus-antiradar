@@ -72,6 +72,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
@@ -599,11 +600,111 @@ class MainActivity : AppCompatActivity() {
         registeredIcons.clear()
 
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
+            applyMapLanguageAndHouseNumbers(style)
             ensureStyleLayers(style)
             syncCameraSourceToMap()
             updateUserCursorOnMap(lastUserLat, lastUserLon, lastUserBearing)
             lastRenderedRouteRef = null
             renderNavigationUi(ActiveRouteHolder.state.value)
+        }
+    }
+
+    private fun applyMapLanguageAndHouseNumbers(style: Style) {
+        val lang = settings.appLanguage
+        val isNight = settings.isNightEffective()
+
+        val labelExpr = when (lang) {
+            AppLanguage.UZ -> Expression.coalesce(
+                Expression.get("name:uz"),
+                Expression.get("name:latin"),
+                Expression.get("name")
+            )
+            AppLanguage.KAA -> Expression.coalesce(
+                Expression.get("name:kaa"),
+                Expression.get("name:uz"),
+                Expression.get("name:latin"),
+                Expression.get("name")
+            )
+            AppLanguage.RU -> Expression.coalesce(
+                Expression.get("name:ru"),
+                Expression.get("name"),
+                Expression.get("name:nonlatin")
+            )
+            AppLanguage.EN -> Expression.coalesce(
+                Expression.get("name:en"),
+                Expression.get("name:latin"),
+                Expression.get("name")
+            )
+        }
+
+        val customIds = setOf(LAYER_CAM_ICONS, LAYER_USER_CURSOR, LAYER_DEST_FLAG, LAYER_HOUSE_NUMBERS)
+        val translatableSourceLayers = setOf(
+            "place",
+            "poi",
+            "transportation_name",
+            "water_name",
+            "waterway",
+            "aerodrome_label",
+            "mountain_peak",
+            "park"
+        )
+
+        var foundHouseLayer = false
+        for (layer in style.layers) {
+            val sl = layer as? SymbolLayer ?: continue
+            if (sl.id in customIds) continue
+            val srcLayer = runCatching { sl.sourceLayer }.getOrNull().orEmpty()
+            val idLow = sl.id.lowercase(Locale.US)
+
+            if (srcLayer == "housenumber" || idLow.contains("house")) {
+                foundHouseLayer = true
+                sl.minZoom = 14.5f
+                sl.setProperties(
+                    PropertyFactory.visibility(Property.VISIBLE),
+                    PropertyFactory.textColor(if (isNight) Color.parseColor("#E5E7EB") else Color.parseColor("#1F2937")),
+                    PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE),
+                    PropertyFactory.textHaloWidth(2.0f)
+                )
+                continue
+            }
+
+            if (idLow.contains("shield") || idLow.contains("ref") || idLow.contains("number")) {
+                continue
+            }
+            if (srcLayer in translatableSourceLayers) {
+                sl.setProperties(PropertyFactory.textField(labelExpr))
+            }
+        }
+
+        val vectorSourceId = style.sources.filterIsInstance<VectorSource>().firstOrNull()?.id
+        if (!foundHouseLayer && vectorSourceId != null) {
+            val existing = style.getLayer(LAYER_HOUSE_NUMBERS) as? SymbolLayer
+            if (existing == null) {
+                val houseLayer = SymbolLayer(LAYER_HOUSE_NUMBERS, vectorSourceId).apply {
+                    sourceLayer = "housenumber"
+                    minZoom = 14.5f
+                    setProperties(
+                        PropertyFactory.textField(Expression.toString(Expression.get("housenumber"))),
+                        PropertyFactory.textSize(12.5f),
+                        PropertyFactory.textColor(if (isNight) Color.parseColor("#E5E7EB") else Color.parseColor("#1F2937")),
+                        PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE),
+                        PropertyFactory.textHaloWidth(2.0f),
+                        PropertyFactory.textAllowOverlap(false),
+                        PropertyFactory.textIgnorePlacement(false),
+                        PropertyFactory.textPadding(2f)
+                    )
+                }
+                if (style.getLayer(LAYER_CAM_DOTS) != null) {
+                    style.addLayerBelow(houseLayer, LAYER_CAM_DOTS)
+                } else {
+                    style.addLayer(houseLayer)
+                }
+            } else {
+                existing.setProperties(
+                    PropertyFactory.textColor(if (isNight) Color.parseColor("#E5E7EB") else Color.parseColor("#1F2937")),
+                    PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE)
+                )
+            }
         }
     }
 
@@ -806,13 +907,25 @@ class MainActivity : AppCompatActivity() {
         )
         val screenPt = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
         val streetName = if (screenPt != null) {
+            val appLang = settings.appLanguage
             runCatching {
                 val rendered = map.queryRenderedFeatures(screenPt)
                 rendered.firstNotNullOfOrNull { f ->
                     val cls = f.getStringProperty("class").orEmpty()
-                    val nm = f.getStringProperty("name:uz")?.takeIf { it.isNotBlank() }
-                        ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
-                        ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                    val nm = when (appLang) {
+                        AppLanguage.RU -> f.getStringProperty("name:ru")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                        AppLanguage.KAA -> f.getStringProperty("name:kaa")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:uz")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                        AppLanguage.EN -> f.getStringProperty("name:en")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                        AppLanguage.UZ -> f.getStringProperty("name:uz")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name:latin")?.takeIf { it.isNotBlank() }
+                            ?: f.getStringProperty("name")?.takeIf { it.isNotBlank() }
+                    }
                     if (nm != null && (cls.contains("road") || cls.contains("street") || f.hasProperty("ref") || f.hasProperty("oneway"))) {
                         nm
                     } else null
@@ -1080,7 +1193,7 @@ class MainActivity : AppCompatActivity() {
             latestReport = rep
             binding.tvReportDateRange.text = label
             binding.tvRepDistance.text = String.format(Locale.US, "%.1f km", rep.totalDistanceKm)
-            binding.tvRepScore.text = "Reyting: ${rep.safetyScore}/100"
+            binding.tvRepScore.text = AppStrings.scoreLabel(settings.appLanguage, rep.safetyScore)
             binding.tvRepScore.setTextColor(
                 ContextCompat.getColor(
                     this@MainActivity,
@@ -1547,9 +1660,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.tvTripDistance.text = String.format(Locale.US, "%.1f km", state.tripDistanceMeters / 1000.0)
-        binding.tvTripMaxSpeed.text = "Max: ${state.maxSpeedKmh}"
-        binding.tvTripAvgSpeed.text = "Avg: ${state.avgSpeedKmh}"
-        binding.tvTripCameras.text = "Cam: ${state.camerasAlertedCount}"
+        binding.tvTripMaxSpeed.text = AppStrings.tripMaxLabel(lang, state.maxSpeedKmh)
+        binding.tvTripAvgSpeed.text = AppStrings.tripAvgLabel(lang, state.avgSpeedKmh)
+        binding.tvTripCameras.text = AppStrings.tripCamLabel(lang, state.camerasAlertedCount)
 
         if (state.isRunning) {
             binding.btnToggleRadar.text = AppStrings.btnStopRadar(lang)
@@ -1677,6 +1790,7 @@ class MainActivity : AppCompatActivity() {
             binding.cardAlert,
             binding.cardTripStats,
             binding.cardSettings,
+            binding.cardCameraSearch,
             binding.cardReportSummary,
             binding.cardReportChart,
             binding.cardReportDaily,
@@ -1798,15 +1912,30 @@ class MainActivity : AppCompatActivity() {
         binding.btnHomePlace.text = AppStrings.homeLabel(lang)
         binding.btnWorkPlace.text = AppStrings.workLabel(lang)
         binding.btnSaveOffline.text = AppStrings.offlineSaveLabel(lang)
+        binding.btnMapQuickAdd.text = AppStrings.btnMapQuickAddLabel(lang)
+        binding.btnProfileCity.text = AppStrings.profileCityLabel(lang)
+        binding.btnProfileHighway.text = AppStrings.profileHighwayLabel(lang)
+        binding.btnProfileQuiet.text = AppStrings.profileQuietLabel(lang)
+        binding.btnPeriodDaily.text = AppStrings.periodDailyLabel(lang)
+        binding.btnPeriodWeekly.text = AppStrings.periodWeeklyLabel(lang)
+        binding.btnPeriodMonthly.text = AppStrings.periodMonthlyLabel(lang)
+        binding.btnPeriodCustom.text = AppStrings.periodCustomLabel(lang)
+        binding.tvRepChartTitle.text = AppStrings.chartTitleLabel(lang)
+        binding.btnSaveReportPng.text = AppStrings.savePngLabel(lang)
+        binding.tvRepDailyTitle.text = AppStrings.dailyTitleLabel(lang)
+        binding.btnSendTelegram.text = AppStrings.sendTelegramLabel(lang)
+        binding.btnConfigTelegram.text = AppStrings.configBtnLabel(lang)
         updateSoundButtonLabel()
         updateRotateButtonLabel()
         updateTilt3dButtonLabel()
         updateSettingsButtons()
+        refreshPermissionBanner()
         binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, repository.cameras.value.size)
         cameraAdapter.setAppLanguage(lang)
         submitFilteredCameras(repository.cameras.value)
         renderRadarUi(RadarStateHolder.state.value)
         renderNavigationUi(ActiveRouteHolder.state.value)
+        mapLibreMap?.style?.let { applyMapLanguageAndHouseNumbers(it) }
     }
 
     private fun showCameraDetailsDialog(cam: RadarCamera) {
@@ -2127,11 +2256,11 @@ class MainActivity : AppCompatActivity() {
         if (step != null) {
             binding.tvNavArrow.text = AppStrings.turnArrow(step.maneuverType, step.modifier)
             binding.tvNavInstruction.text = AppStrings.maneuverAction(step.maneuverType, step.modifier, lang.code)
-            binding.tvNavRoad.text = "${step.roadName.ifBlank { route.destinationName }} • Bayroqchani surish mumkin"
+            binding.tvNavRoad.text = "${step.roadName.ifBlank { route.destinationName }} • ${AppStrings.flagDragHint(lang)}"
         } else {
             binding.tvNavArrow.text = "⬆"
             binding.tvNavInstruction.text = route.destinationName
-            binding.tvNavRoad.text = "Bayroqchani surish mumkin"
+            binding.tvNavRoad.text = AppStrings.flagDragHint(lang)
         }
         val distStr = if (nav.distanceToManeuverMeters >= 1000) {
             String.format(Locale.US, "%.1f km", nav.distanceToManeuverMeters / 1000.0)
@@ -2895,5 +3024,6 @@ class MainActivity : AppCompatActivity() {
         private const val SRC_DEST_FLAG = "uz-dest-flag-source"
         private const val LAYER_DEST_FLAG = "uz-dest-flag-layer"
         private const val ICON_DEST_FLAG = "uz-dest-flag-icon"
+        private const val LAYER_HOUSE_NUMBERS = "uz-house-numbers-layer"
     }
 }

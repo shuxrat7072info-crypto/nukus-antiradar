@@ -53,6 +53,11 @@ class RadarDetector {
         nowMs: Long = System.currentTimeMillis()
     ): RadarAlert? {
         if (speedKmh < MIN_ALERT_SPEED_KMH) {
+            activeAvgZone?.let {
+                if ((nowMs - it.lastTimeMs) > 120_000L) {
+                    activeAvgZone = null
+                }
+            }
             return null
         }
         updateActiveAvgZone(lat, lon, nowMs)
