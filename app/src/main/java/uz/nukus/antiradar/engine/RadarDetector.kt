@@ -52,6 +52,9 @@ class RadarDetector {
         truckMode: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): RadarAlert? {
+        if (speedKmh < MIN_ALERT_SPEED_KMH) {
+            return null
+        }
         updateActiveAvgZone(lat, lon, nowMs)
 
         val effectiveRange = if (highwayModeAuto && speedKmh >= HIGHWAY_SPEED_KMH) {
@@ -283,6 +286,7 @@ class RadarDetector {
     }
 
     companion object {
+        private const val MIN_ALERT_SPEED_KMH = 5
         private const val HIGHWAY_SPEED_KMH = 70
         private const val HIGHWAY_ALERT_DISTANCE_M = 950
         private const val NEAR_THRESHOLD_METERS = 220
