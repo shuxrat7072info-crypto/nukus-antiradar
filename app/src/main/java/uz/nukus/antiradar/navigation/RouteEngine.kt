@@ -143,9 +143,11 @@ object RouteEngine {
 
                 // 1. Offline local Uzbekistan gazetteer matches first (works offline too!)
                 val qLow = normalizeLatin(trimmed).lowercase()
+                val qTokens = qLow.split(Regex("\\s+")).filter { it.isNotBlank() }
                 for (entry in OFFLINE_GAZETTEER) {
-                    if (entry.keywords.contains(qLow) ||
-                        normalizeLatin(entry.name).lowercase().contains(qLow)
+                    val haystack = "${entry.keywords} ${normalizeLatin(entry.name).lowercase()}"
+                    if (haystack.contains(qLow) ||
+                        (qTokens.isNotEmpty() && qTokens.all { haystack.contains(it) })
                     ) {
                         collected.add(PlaceResult(entry.name, entry.subtitle, entry.lat, entry.lon))
                     }

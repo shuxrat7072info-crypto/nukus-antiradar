@@ -110,9 +110,12 @@ object LocationHelper {
         private val lmListener = LocationListener { loc -> handleFix(loc) }
 
         private fun handleFix(loc: Location) {
-            if (isBetterLocation(loc, bestLoc)) {
-                bestLoc = loc
-                onFix(loc)
+            synchronized(this) {
+                if (!started) return
+                if (isBetterLocation(loc, bestLoc)) {
+                    bestLoc = loc
+                    onFix(loc)
+                }
             }
         }
 
@@ -155,8 +158,11 @@ object LocationHelper {
         }
 
         fun stop() {
-            if (!started) return
-            started = false
+            synchronized(this) {
+                if (!started) return
+                started = false
+                bestLoc = null
+            }
             runCatching { fusedClient.removeLocationUpdates(gmsCallback) }
             runCatching { lm.removeUpdates(lmListener) }
             runCatching { bgThread?.quitSafely() }

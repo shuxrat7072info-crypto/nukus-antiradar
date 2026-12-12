@@ -216,7 +216,9 @@ class RadarService : Service() {
                     location.hasSpeedAccuracy() &&
                     location.speedAccuracyMetersPerSecond > 4.5f &&
                     location.speed < 3.0f
-                if (!noisySpeedAcc && location.speed >= 0.9f) {
+                val noisyHandDrift = (location.accuracy > 15f && location.speed < 1.35f) ||
+                    (lastStableSpeedKmh == 0 && !location.hasBearing() && location.speed < 1.5f)
+                if (!noisySpeedAcc && !noisyHandDrift && location.speed >= 0.9f) {
                     rawSpeedMs = location.speed
                 }
             } else if (prevOdo != null && location.accuracy <= 18f && prevOdo.accuracy <= 18f) {
@@ -419,7 +421,7 @@ class RadarService : Service() {
 
         val lang = settings.appLanguage
         val notifText = if (alert != null) {
-            "${AppStrings.cameraLabel(alert.camera.type, lang)} • ${alert.distanceMeters} m (${alert.camera.speedLimit} km/h)"
+            "${AppStrings.cameraLabel(alert.camera.type, lang)} • ${alert.distanceMeters} m (${alert.effectiveSpeedLimit} km/h)"
         } else {
             "$regionName • $speedKmh km/h"
         }
@@ -604,6 +606,10 @@ class RadarService : Service() {
             }
         }
         currentSessionId = -1L
+        lastLocation = null
+        lastOdometerLoc = null
+        lastStableSpeedKmh = 0
+        consecutiveSpikeCount = 0
 
         locationTracker.stop()
         overlayController.hide()

@@ -110,19 +110,25 @@ class RadarDetector {
                         }
                     }
                     BeamDirection.BOTH -> {
+                        if (dist > 15.0 && approachAngleDiff > 95.0) continue
                         if (dist > 60.0 && approachAngleDiff > 65.0) continue
                     }
                     BeamDirection.FRONT -> {
+                        if (dist > 15.0 && approachAngleDiff > 95.0) continue
                         if (dist > 60.0 && approachAngleDiff > 65.0) continue
-                        if (camera.bearing >= 0.0 && dist > 60.0) {
+                        if (camera.bearing >= 0.0 && dist > 22.0) {
                             val camAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), camera.bearing)
-                            if (camAngleDiff > 75.0) continue
+                            if (camAngleDiff > 80.0) continue
                         }
                     }
                 }
             }
 
-            if (dist < bestDistance) {
+            // Prefer real cameras over dummy radars when both are within range
+            val replacesDummy = bestCamera?.type == CameraType.DUMMY_RADAR && camera.type != CameraType.DUMMY_RADAR
+            val sameDummyTier = (bestCamera == null) ||
+                (bestCamera.type == CameraType.DUMMY_RADAR) == (camera.type == CameraType.DUMMY_RADAR)
+            if (replacesDummy || (sameDummyTier && dist < bestDistance)) {
                 bestDistance = dist
                 bestCamera = camera
                 bestIsRearPostPass = isRearPostPassCandidate

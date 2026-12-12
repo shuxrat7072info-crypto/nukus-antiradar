@@ -179,17 +179,18 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         if (soundMode != SoundMode.VOICE_AND_BEEP) return
         if (muteDuringCall && isInPhoneCall()) return
         mainHandler.post {
-            if (useAudioFocus) requestDuckFocus()
             val packLang = resolvePackLang(appLanguage, voiceLanguage)
             val path = if (packLang != null) "voice/$packLang/$clipName.mp3" else ""
             if (path in availableAssetClips) {
+                if (useAudioFocus) requestDuckFocus()
                 playAssetSequence(listOf("voice/chime.mp3", path).filter { it in availableAssetClips }, useAudioFocus)
             } else if (ttsReady) {
+                if (useAudioFocus) requestDuckFocus()
                 val code = resolveVoiceCode(appLanguage, voiceLanguage) ?: "uz"
                 applyTtsLocale(code)
                 val msg = if (code == "ru") fallbackTextRu else fallbackTextUz
                 tts?.speak(msg, TextToSpeech.QUEUE_ADD, null, "safety_${System.currentTimeMillis()}")
-                scheduleFocusRelease(4500L)
+                if (useAudioFocus) scheduleFocusRelease(4500L)
             }
         }
     }
@@ -204,12 +205,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     ) {
         if (text.isBlank()) return
         mainHandler.post {
-            if (useAudioFocus) requestDuckFocus()
-
             val packLang = resolvePackLang(appLanguage, voiceLanguage)
             if (packLang != null && maneuverType != null) {
                 val navClip = resolveNavAssetClip(packLang, maneuverType, modifier.orEmpty())
                 if (navClip != null && navClip in availableAssetClips) {
+                    if (useAudioFocus) requestDuckFocus()
                     playAssetSequence(listOf(navClip), useAudioFocus)
                     return@post
                 }
@@ -217,6 +217,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
             if (!ttsReady) return@post
             val chosenCode = resolveVoiceCode(appLanguage, voiceLanguage) ?: return@post
+            if (useAudioFocus) requestDuckFocus()
             applyTtsLocale(chosenCode)
             tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "nav_${System.currentTimeMillis()}")
             if (useAudioFocus) scheduleFocusRelease(4500L)

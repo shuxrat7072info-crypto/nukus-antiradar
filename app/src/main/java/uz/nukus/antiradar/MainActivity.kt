@@ -1632,6 +1632,8 @@ class MainActivity : AppCompatActivity() {
                             cam.type.labelEn.lowercase(Locale.getDefault()).contains(q) ||
                             cam.type.shortBadge.lowercase(Locale.getDefault()).contains(q) ||
                             cam.speedLimit.toString().contains(q)
+                    }.sortedBy {
+                        GeoUtils.distanceMeters(state.latitude, state.longitude, it.lat, it.lon)
                     }.take(250)
                 }
             }
@@ -2782,7 +2784,7 @@ class MainActivity : AppCompatActivity() {
                 styleUrl,
                 bounds,
                 10.0,
-                15.0,
+                14.0,
                 resources.displayMetrics.density
             )
             val regionName = GeoUtils.detectRegionName(bounds.center.latitude, bounds.center.longitude)
