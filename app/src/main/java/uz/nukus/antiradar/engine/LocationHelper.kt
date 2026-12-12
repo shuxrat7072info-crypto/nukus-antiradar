@@ -33,6 +33,23 @@ object LocationHelper {
         }
         if (isSignificantlyOlder) return false
 
+        // Do not let coarse cellular/Wi-Fi network fixes overwrite a sharp GPS/Fused fix
+        if (candidate.provider == LocationManager.NETWORK_PROVIDER &&
+            currentBest.provider != LocationManager.NETWORK_PROVIDER &&
+            timeDelta < 45_000L &&
+            currentBest.accuracy <= 65f
+        ) {
+            return false
+        }
+        // Prevent cross-provider alternation from causing sub-second accuracy jitter
+        if (isNewer &&
+            candidate.provider != currentBest.provider &&
+            timeDelta < 10_000L &&
+            candidate.accuracy > currentBest.accuracy + 8f
+        ) {
+            return false
+        }
+
         val accDelta = (candidate.accuracy - currentBest.accuracy).toInt()
         val isMoreAccurate = accDelta < 0
         val isLessAccurate = accDelta > 0
@@ -128,23 +145,11 @@ object LocationHelper {
                 fusedClient.requestLocationUpdates(req, gmsCallback, targetLooper)
             }
 
-            // 2. Fallback & backup native LocationManager providers
+            // 2. Fallback & hardware GPS backup (skip NETWORK_PROVIDER updates to prevent indoor drift spikes)
             getBestLastKnownLocation(lm)?.let { handleFix(it) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching {
-                    if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, intervalMs, 0f, lmListener, targetLooper)
-                    }
-                }
-            }
             runCatching {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, lmListener, targetLooper)
-                }
-            }
-            runCatching {
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(intervalMs, 2500L), 0f, lmListener, targetLooper)
                 }
             }
         }

@@ -838,6 +838,20 @@ class MainActivity : AppCompatActivity() {
         binding.btnPeriodCustom.setOnClickListener {
             pickCustomReportDates()
         }
+        binding.btnClearReports.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Hisobotlarni tozalash")
+                .setMessage("Barcha oldingi safarlar va radar hodisalari bazadan o'chirilsinmi?")
+                .setPositiveButton("Tozalash") { _, _ ->
+                    lifecycleScope.launch {
+                        withContext(Dispatchers.IO) { reportRepo.clearAll() }
+                        refreshReportsView()
+                        Toast.makeText(this@MainActivity, "Hisobotlar tozalandi", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton("Bekor", null)
+                .show()
+        }
 
         binding.btnConfigTelegram.setOnClickListener { showTelegramSetupDialog() }
         binding.btnSaveReportPng.setOnClickListener {

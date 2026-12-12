@@ -172,7 +172,7 @@ class TripReportRepository private constructor(context: Context) :
                    cameras_passed, overspeed_count, region_name
             FROM trip_sessions
             WHERE started_at >= ? AND started_at <= ?
-              AND (distance_meters >= 10 OR duration_sec >= 5 OR cameras_passed > 0)
+              AND (distance_meters >= 50 OR max_speed_kmh >= 6 OR overspeed_count > 0)
             ORDER BY started_at DESC
             """.trimIndent(),
             arrayOf(fromMs.toString(), toMs.toString())
@@ -245,8 +245,13 @@ class TripReportRepository private constructor(context: Context) :
                 eventOverspeeds = c.getInt(1)
             }
         }
-        totalCameras = maxOf(totalCameras, eventTotal)
-        totalOverspeeds = maxOf(totalOverspeeds, eventOverspeeds)
+        if (tripCount > 0) {
+            totalCameras = maxOf(totalCameras, eventTotal)
+            totalOverspeeds = maxOf(totalOverspeeds, eventOverspeeds)
+        } else {
+            totalCameras = 0
+            totalOverspeeds = 0
+        }
 
         val overspeedList = ArrayList<String>()
         db.rawQuery(

@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -53,6 +55,9 @@ class RadarService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var lastLocation: Location? = null
+    private var lastOdometerLoc: Location? = null
+    private var lastStableSpeedKmh = 0
+    private var consecutiveSpikeCount = 0
     private var tripDistanceMeters = 0.0
     private var maxSpeedKmh = 0
     private var speedSampleSum = 0L
@@ -111,6 +116,9 @@ class RadarService : Service() {
             ACTION_RESET_TRIP -> {
                 flushSessionToDb()
                 detector.resetCooldowns()
+                lastOdometerLoc = null
+                lastStableSpeedKmh = 0
+                consecutiveSpikeCount = 0
                 tripDistanceMeters = 0.0
                 maxSpeedKmh = 0
                 speedSampleSum = 0L
@@ -196,28 +204,68 @@ class RadarService : Service() {
         if (!LocationHelper.isBetterLocation(location, prev)) {
             return
         }
-
-        var stepSpeedMs = if (location.hasSpeed()) location.speed else 0f
-        if (prev != null && location.accuracy <= 65f) {
-            val stepM = GeoUtils.distanceMeters(prev.latitude, prev.longitude, location.latitude, location.longitude)
-            val dtSec = ((location.time - prev.time) / 1000.0).coerceAtLeast(0.5)
-            val impliedMs = (stepM / dtSec).toFloat()
-            if (stepSpeedMs <= 0.1f && stepM >= 8.0 && impliedMs <= 72f) {
-                stepSpeedMs = impliedMs
-            }
-            if (stepM in 3.0..350.0 && (stepSpeedMs >= 0.8f || stepM >= 12.0)) {
-                tripDistanceMeters += stepM
-            }
-        }
         lastLocation = location
 
-        val speedKmh = (stepSpeedMs * 3.6f).roundToInt().coerceIn(0, 260)
-        val bearing = if (location.hasBearing()) location.bearing else -1f
+        val isNetworkOnly = location.provider == LocationManager.NETWORK_PROVIDER || location.accuracy > 45f
+        val prevOdo = lastOdometerLoc
 
-        if (speedKmh > maxSpeedKmh && speedKmh <= 260) {
-            maxSpeedKmh = speedKmh
+        var rawSpeedMs = 0f
+        if (!isNetworkOnly) {
+            if (location.hasSpeed()) {
+                val noisySpeedAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    location.hasSpeedAccuracy() &&
+                    location.speedAccuracyMetersPerSecond > 4.5f &&
+                    location.speed < 3.0f
+                if (!noisySpeedAcc && location.speed >= 0.9f) {
+                    rawSpeedMs = location.speed
+                }
+            } else if (prevOdo != null && location.accuracy <= 18f && prevOdo.accuracy <= 18f) {
+                val stepM = GeoUtils.distanceMeters(prevOdo.latitude, prevOdo.longitude, location.latitude, location.longitude)
+                val dtSec = ((location.time - prevOdo.time) / 1000.0)
+                val minDisplacement = maxOf(22.0, (location.accuracy + prevOdo.accuracy) * 1.4)
+                if (dtSec >= 2.0 && stepM >= minDisplacement) {
+                    val impliedMs = (stepM / dtSec).toFloat()
+                    if (impliedMs in 1.2f..72f) {
+                        rawSpeedMs = impliedMs
+                    }
+                }
+            }
         }
-        if (speedKmh in 4..260) {
+
+        var speedKmh = (rawSpeedMs * 3.6f).roundToInt().coerceIn(0, 260)
+        // Reject single-tick stationary indoor GPS jump spikes (>35 km/h straight from 0)
+        if (lastStableSpeedKmh == 0 && speedKmh > 35 && location.accuracy > 12f) {
+            consecutiveSpikeCount++
+            if (consecutiveSpikeCount < 2) {
+                speedKmh = 0
+            }
+        } else {
+            consecutiveSpikeCount = 0
+        }
+        lastStableSpeedKmh = speedKmh
+
+        if (!isNetworkOnly && location.accuracy <= 28f && speedKmh >= 4) {
+            if (prevOdo == null) {
+                lastOdometerLoc = location
+            } else {
+                val stepM = GeoUtils.distanceMeters(prevOdo.latitude, prevOdo.longitude, location.latitude, location.longitude)
+                val dtSec = ((location.time - prevOdo.time) / 1000.0).coerceAtLeast(0.5)
+                val minVerifiedStep = maxOf(10.0, (location.accuracy + prevOdo.accuracy) * 0.6)
+                if (stepM in minVerifiedStep..250.0 && (stepM / dtSec) <= 75.0) {
+                    tripDistanceMeters += stepM
+                    lastOdometerLoc = location
+                }
+            }
+        } else if (lastOdometerLoc == null && !isNetworkOnly && location.accuracy <= 28f) {
+            lastOdometerLoc = location
+        }
+
+        val bearing = if (location.hasBearing() && speedKmh >= 4) location.bearing else -1f
+
+        if (speedKmh in 6..260 && location.accuracy <= 30f) {
+            if (speedKmh > maxSpeedKmh) {
+                maxSpeedKmh = speedKmh
+            }
             speedSampleSum += speedKmh
             speedSampleCount++
         }
@@ -241,29 +289,31 @@ class RadarService : Service() {
 
         val nowMs = System.currentTimeMillis()
         if (alert != null) {
-            val isNewCamPass = alert.camera.id != lastLoggedCamId || (nowMs - lastLoggedCamMs) > 45_000L
-            val isNewOverspeed = alert.isOverspeed &&
-                (alert.camera.id != lastOverspeedLoggedCamId || (nowMs - lastOverspeedLoggedMs) > 45_000L)
+            if (speedKmh >= 5) {
+                val isNewCamPass = alert.camera.id != lastLoggedCamId || (nowMs - lastLoggedCamMs) > 45_000L
+                val isNewOverspeed = alert.isOverspeed &&
+                    (alert.camera.id != lastOverspeedLoggedCamId || (nowMs - lastOverspeedLoggedMs) > 45_000L)
 
-            if (isNewCamPass || isNewOverspeed) {
-                if (isNewOverspeed) {
-                    overspeedEventsCount++
-                    lastOverspeedLoggedCamId = alert.camera.id
-                    lastOverspeedLoggedMs = nowMs
+                if (isNewCamPass || isNewOverspeed) {
+                    if (isNewOverspeed) {
+                        overspeedEventsCount++
+                        lastOverspeedLoggedCamId = alert.camera.id
+                        lastOverspeedLoggedMs = nowMs
+                    }
+                    lastLoggedCamId = alert.camera.id
+                    lastLoggedCamMs = nowMs
+                    reportRepo.logRadarEvent(
+                        camera = alert.camera,
+                        driverSpeedKmh = speedKmh,
+                        isOverspeed = alert.isOverspeed,
+                        lat = location.latitude,
+                        lon = location.longitude,
+                        regionName = regionName,
+                        nowMs = nowMs
+                    )
+                    flushSessionToDb(regionName, avgSpeed)
+                    lastSessionFlushMs = nowMs
                 }
-                lastLoggedCamId = alert.camera.id
-                lastLoggedCamMs = nowMs
-                reportRepo.logRadarEvent(
-                    camera = alert.camera,
-                    driverSpeedKmh = speedKmh,
-                    isOverspeed = alert.isOverspeed,
-                    lat = location.latitude,
-                    lon = location.longitude,
-                    regionName = regionName,
-                    nowMs = nowMs
-                )
-                flushSessionToDb(regionName, avgSpeed)
-                lastSessionFlushMs = nowMs
             }
 
             if (alert.shouldTriggerSound) {
