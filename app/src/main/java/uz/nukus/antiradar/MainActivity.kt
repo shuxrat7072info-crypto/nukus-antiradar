@@ -149,6 +149,8 @@ class MainActivity : AppCompatActivity() {
     private var latestAiText: String? = null
     private var isDownloadingOffline = false
     private var selectedTravelMode = TravelMode.DRIVING
+    private var currentAltRoutes: List<NavRoute> = emptyList()
+    private var selectedAltRouteIdx = 0
     private var isDraggingDestFlag = false
     private var manualPanPaused = false
     private var permissionBannerDismissed = false
@@ -178,6 +180,21 @@ class MainActivity : AppCompatActivity() {
         refreshPermissionBanner()
         if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             openAppSettingsForBgLocation()
+        }
+    }
+
+    private val btPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            settings.autoStartOnBluetooth = true
+            updateSettingsButtons()
+        } else {
+            Toast.makeText(
+                this,
+                "Bluetooth avto-start uchun ruxsat berilmadi",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -535,7 +552,17 @@ class MainActivity : AppCompatActivity() {
             val work = savedPlaces.getWork()
             if (work != null) startNavigationTo(work) else showPlaceSearchDialog(assignMode = "WORK")
         }
-        binding.btnStopRoute.setOnClickListener { ActiveRouteHolder.clear() }
+        binding.btnStopRoute.setOnClickListener {
+            currentAltRoutes = emptyList()
+            selectedAltRouteIdx = 0
+            binding.altRoutesBar.visibility = View.GONE
+            ActiveRouteHolder.clear()
+        }
+        listOf(binding.btnAltRoute0, binding.btnAltRoute1, binding.btnAltRoute2).forEachIndexed { idx, btn ->
+            btn.setOnClickListener {
+                selectAlternativeRoute(idx)
+            }
+        }
         binding.btnNavTravelMode.setOnClickListener {
             val modes = TravelMode.entries
             val nextIdx = (modes.indexOf(selectedTravelMode) + 1) % modes.size
@@ -785,6 +812,21 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         }
+        if (style.getSource(SRC_ROUTE_ALT) == null) {
+            style.addSource(GeoJsonSource(SRC_ROUTE_ALT))
+        }
+        if (style.getLayer(LAYER_ROUTE_ALT) == null) {
+            style.addLayerBelow(
+                LineLayer(LAYER_ROUTE_ALT, SRC_ROUTE_ALT).withProperties(
+                    PropertyFactory.lineColor(Color.parseColor("#6E7681")),
+                    PropertyFactory.lineWidth(4.5f),
+                    PropertyFactory.lineOpacity(0.75f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                ),
+                LAYER_CAM_DOTS
+            )
+        }
         if (style.getSource(SRC_ROUTE) == null) {
             style.addSource(GeoJsonSource(SRC_ROUTE))
         }
@@ -1029,17 +1071,17 @@ class MainActivity : AppCompatActivity() {
             pickCustomReportDates()
         }
         binding.btnClearReports.setOnClickListener {
+            val lang = settings.appLanguage
             AlertDialog.Builder(this)
-                .setTitle("Hisobotlarni tozalash")
-                .setMessage("Barcha oldingi safarlar va radar hodisalari bazadan o'chirilsinmi?")
-                .setPositiveButton("Tozalash") { _, _ ->
+                .setTitle(AppStrings.clearReportsTitle(lang))
+                .setMessage(AppStrings.clearReportsMsg(lang))
+                .setPositiveButton(AppStrings.dialogYes(lang)) { _, _ ->
                     lifecycleScope.launch {
                         withContext(Dispatchers.IO) { reportRepo.clearAll() }
                         refreshReportsView()
-                        Toast.makeText(this@MainActivity, "Hisobotlar tozalandi", Toast.LENGTH_SHORT).show()
                     }
                 }
-                .setNegativeButton("Bekor", null)
+                .setNegativeButton(AppStrings.dialogCancel(lang), null)
                 .show()
         }
 
@@ -1238,11 +1280,14 @@ class MainActivity : AppCompatActivity() {
         return reportRepo.getPeriodReport(startMs, endMs) to rangeLabel
     }
 
-    private fun periodTitle(mode: ReportPeriodMode): String = when (mode) {
-        ReportPeriodMode.DAILY -> "Kunlik"
-        ReportPeriodMode.WEEKLY -> "Haftalik"
-        ReportPeriodMode.MONTHLY -> "Oylik"
-        ReportPeriodMode.CUSTOM -> "Tanlangan davr"
+    private fun periodTitle(mode: ReportPeriodMode): String {
+        val l = settings.appLanguage
+        return when (mode) {
+            ReportPeriodMode.DAILY -> AppStrings.periodDailyLabel(l)
+            ReportPeriodMode.WEEKLY -> AppStrings.periodWeeklyLabel(l)
+            ReportPeriodMode.MONTHLY -> AppStrings.periodMonthlyLabel(l)
+            ReportPeriodMode.CUSTOM -> AppStrings.periodCustomLabel(l).replace(" ▾", "")
+        }
     }
 
     private fun refreshReportsView() {
@@ -1535,6 +1580,22 @@ class MainActivity : AppCompatActivity() {
             updateSettingsButtons()
         }
 
+        binding.btnAutoBluetoothSetting.setOnClickListener {
+            if (!settings.autoStartOnBluetooth) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    return@setOnClickListener
+                }
+                settings.autoStartOnBluetooth = true
+            } else {
+                settings.autoStartOnBluetooth = false
+            }
+            updateSettingsButtons()
+        }
+
         binding.btnTelegramSetting.setOnClickListener { showTelegramSetupDialog() }
         binding.btnGeminiSetting.setOnClickListener { showGeminiSetupDialog() }
         binding.btnAppLangSetting.setOnClickListener { showAppLanguageDialog() }
@@ -1575,14 +1636,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnResetCameras.setOnClickListener {
+            val lang = settings.appLanguage
             AlertDialog.Builder(this)
-                .setTitle("Bazani tiklash")
-                .setMessage("Barcha kameralar ilova ichidagi standart O'zbekiston bazasiga qaytarilsinmi?")
-                .setPositiveButton("Tiklash") { _, _ ->
+                .setTitle(AppStrings.resetDbTitle(lang))
+                .setMessage(AppStrings.resetDbMsg(lang))
+                .setPositiveButton(AppStrings.resetDb(lang)) { _, _ ->
                     repository.resetToDefault()
-                    Toast.makeText(this, "Baza tiklandi", Toast.LENGTH_SHORT).show()
                 }
-                .setNegativeButton("Yo'q", null)
+                .setNegativeButton(AppStrings.dialogCancel(lang), null)
                 .show()
         }
     }
@@ -1722,11 +1783,16 @@ class MainActivity : AppCompatActivity() {
                 binding.cardMapHud.backgroundTintList = null
             }
         } else {
-            binding.tvAlertLimit.text = "60"
+            val roadLimit = state.roadSpeedLimit
+            binding.tvAlertLimit.text = (roadLimit ?: 60).toString()
             binding.tvAlertBadge.text = AppStrings.safeBadge(lang)
             binding.tvAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             binding.tvAlertTitle.text = AppStrings.noCameraTitle(lang)
-            binding.tvAlertDistance.text = AppStrings.noCameraSubtitle(lang)
+            binding.tvAlertDistance.text = if (roadLimit != null) {
+                AppStrings.roadSpeedTag(lang, roadLimit)
+            } else {
+                AppStrings.noCameraSubtitle(lang)
+            }
             binding.tvAlertDistance.setTextColor(secondaryTextColor)
             binding.pbAlertDistance.visibility = View.GONE
             binding.tvSpeedKmh.setTextColor(primaryTextColor)
@@ -1773,9 +1839,16 @@ class MainActivity : AppCompatActivity() {
             }
             binding.tvMapZoomHint.setTextColor(hudColor)
         } else {
-            binding.tvMapHudLimit.visibility = View.GONE
+            val roadLimit = state.roadSpeedLimit
+            if (roadLimit != null) {
+                binding.tvMapHudLimit.visibility = View.VISIBLE
+                binding.tvMapHudLimit.text = roadLimit.toString()
+                binding.tvMapZoomHint.text = AppStrings.roadSpeedTag(lang, roadLimit)
+            } else {
+                binding.tvMapHudLimit.visibility = View.GONE
+                binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, total)
+            }
             binding.tvMapHudSpeed.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-            binding.tvMapZoomHint.text = AppStrings.mapZoomHint(lang, total)
             binding.tvMapZoomHint.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         }
 
@@ -1909,6 +1982,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnVehicleProfileSetting,
             binding.btnPermissionWizardSetting,
             binding.btnSafetyRemindersSetting,
+            binding.btnAutoBluetoothSetting,
             binding.btnAppLangSetting,
             binding.btnVoiceLangSetting,
             binding.btnConfigTelegram
@@ -2064,9 +2138,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val beams = arrayOf(
-            BeamDirection.FRONT to "Oldidan nazorat (bir nur)",
-            BeamDirection.BOTH to "Ikki tomonlama nazorat",
-            BeamDirection.REAR to "Orqadan nazorat (+100m)"
+            BeamDirection.FRONT to AppStrings.beamFrontLabel(lang),
+            BeamDirection.BOTH to AppStrings.beamBothLabel(lang),
+            BeamDirection.REAR to AppStrings.beamRearLabel(lang)
         )
         val beamSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -2078,7 +2152,7 @@ class MainActivity : AppCompatActivity() {
 
         val region = GeoUtils.detectRegionName(lat, lon, lang.code)
         val nameInput = EditText(this).apply {
-            hint = "Nomi (masalan: $region chorrahasi)"
+            hint = region
         }
 
         container.addView(speedSpinner)
@@ -2087,10 +2161,10 @@ class MainActivity : AppCompatActivity() {
         container.addView(nameInput)
 
         AlertDialog.Builder(this)
-            .setTitle("Yangi kamera qo'shish ($region)")
-            .setMessage(String.format(Locale.US, "Koordinata: %.5f, %.5f", lat, lon))
+            .setTitle(AppStrings.addCameraTitle(lang, region))
+            .setMessage(String.format(Locale.US, "%.5f, %.5f", lat, lon))
             .setView(container)
-            .setPositiveButton("Saqlash") { _, _ ->
+            .setPositiveButton(AppStrings.dialogSave(lang)) { _, _ ->
                 val speedVal = speeds[speedSpinner.selectedItemPosition].toInt()
                 val typeVal = types[typeSpinner.selectedItemPosition]
                 val beamVal = beams[beamSpinner.selectedItemPosition].first
@@ -2101,12 +2175,11 @@ class MainActivity : AppCompatActivity() {
                     speedLimit = speedVal,
                     bearing = bearing,
                     type = typeVal,
-                    name = customName.ifBlank { "$region • ${typeVal.labelUz}" },
+                    name = customName.ifBlank { "$region • ${AppStrings.cameraLabel(typeVal, lang)}" },
                     beamDirection = beamVal
                 )
-                Toast.makeText(this, "Kamera saqlandi!", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Bekor qilish", null)
+            .setNegativeButton(AppStrings.dialogCancel(lang), null)
             .show()
     }
 
@@ -2117,6 +2190,10 @@ class MainActivity : AppCompatActivity() {
         CameraType.MOBILE_ZONE, CameraType.AVERAGE_ZONE -> "#1F6FEB"
         CameraType.POLICE_POST -> "#7C3AED"
         CameraType.DUMMY_RADAR -> "#6B7280"
+        CameraType.SPEED_BUMP -> "#F59E0B"
+        CameraType.PEDESTRIAN_CROSS -> "#06B6D4"
+        CameraType.RAILWAY_CROSS -> "#EC4899"
+        CameraType.DANGER_TURN -> "#EA580C"
     }
 
     private fun createCameraMarkerBitmap(speedLimit: Int, type: CameraType, isUser: Boolean): Bitmap {
@@ -2301,6 +2378,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnVehicleProfileSetting.text = AppStrings.vehicleProfileSetting(lang, settings.truckMode)
         binding.btnPermissionWizardSetting.text = AppStrings.permissionWizardSetting(lang)
         binding.btnSafetyRemindersSetting.text = AppStrings.safetyRemindersSetting(lang, settings.safetyRemindersEnabled)
+        binding.btnAutoBluetoothSetting.text = AppStrings.autoBluetoothSetting(lang, settings.autoStartOnBluetooth)
         binding.btnTelegramSetting.text = AppStrings.telegramSetting(
             lang,
             settings.telegramBotToken.isNotBlank() && settings.telegramChatId.isNotBlank()
@@ -2318,9 +2396,13 @@ class MainActivity : AppCompatActivity() {
         val style = mapLibreMap?.style
         if (route == null) {
             binding.cardNavBanner.visibility = View.GONE
+            binding.altRoutesBar.visibility = View.GONE
             if (lastRenderedRouteRef != null) {
                 lastRenderedRouteRef = null
                 style?.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(
+                    FeatureCollection.fromFeatures(emptyArray())
+                )
+                style?.getSourceAs<GeoJsonSource>(SRC_ROUTE_ALT)?.setGeoJson(
                     FeatureCollection.fromFeatures(emptyArray())
                 )
                 updateDestFlagOnMap(null, null)
@@ -2371,8 +2453,50 @@ class MainActivity : AppCompatActivity() {
             style.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(
                 FeatureCollection.fromFeature(Feature.fromGeometry(line))
             )
+            val altFeatures = currentAltRoutes.mapIndexedNotNull { idx, alt ->
+                if (idx == selectedAltRouteIdx) null
+                else Feature.fromGeometry(LineString.fromLngLats(alt.points.map { Point.fromLngLat(it.longitude, it.latitude) }))
+            }
+            style.getSourceAs<GeoJsonSource>(SRC_ROUTE_ALT)?.setGeoJson(
+                FeatureCollection.fromFeatures(altFeatures)
+            )
             updateDestFlagOnMap(route.destLat, route.destLon)
         }
+        renderAltRoutesBar(lang)
+    }
+
+    private fun renderAltRoutesBar(lang: AppLanguage) {
+        if (currentAltRoutes.size <= 1) {
+            binding.altRoutesBar.visibility = View.GONE
+            return
+        }
+        binding.altRoutesBar.visibility = View.VISIBLE
+        val btns = listOf(binding.btnAltRoute0, binding.btnAltRoute1, binding.btnAltRoute2)
+        val activeBg = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent_blue))
+        val inactiveBg = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.surface_dark))
+        btns.forEachIndexed { idx, btn ->
+            val alt = currentAltRoutes.getOrNull(idx)
+            if (alt == null) {
+                btn.visibility = View.GONE
+            } else {
+                btn.visibility = View.VISIBLE
+                val mins = (alt.totalDurationSeconds / 60.0).toInt().coerceAtLeast(1)
+                btn.text = AppStrings.altRouteChip(idx, mins, alt.camerasOnRouteCount, lang)
+                btn.backgroundTintList = if (idx == selectedAltRouteIdx) activeBg else inactiveBg
+            }
+        }
+    }
+
+    private fun selectAlternativeRoute(idx: Int) {
+        val route = currentAltRoutes.getOrNull(idx) ?: return
+        selectedAltRouteIdx = idx
+        lastRenderedRouteRef = null
+        val state = RadarStateHolder.state.value
+        val target = mapLibreMap?.cameraPosition?.target
+        val fromLat = if (state.hasGpsFix) state.latitude else (target?.latitude ?: NUKUS_LAT)
+        val fromLon = if (state.hasGpsFix) state.longitude else (target?.longitude ?: NUKUS_LON)
+        val progress = RouteEngine.evaluateProgress(route, 0, fromLat, fromLon)
+        ActiveRouteHolder.update { progress }
     }
 
     private fun showMapPointActionDialog(point: LatLon) {
@@ -2710,7 +2834,7 @@ class MainActivity : AppCompatActivity() {
             Toast.LENGTH_SHORT
         ).show()
         lifecycleScope.launch {
-            val res = RouteEngine.fetchRoute(
+            val res = RouteEngine.fetchRouteAlternatives(
                 fromLat = fromLat,
                 fromLon = fromLon,
                 toLat = place.lat,
@@ -2719,8 +2843,12 @@ class MainActivity : AppCompatActivity() {
                 cameras = repository.cameras.value,
                 travelMode = travelMode
             )
-            res.onSuccess { route ->
-                val progress = RouteEngine.evaluateProgress(route, 0, fromLat, fromLon)
+            res.onSuccess { routes ->
+                currentAltRoutes = routes
+                selectedAltRouteIdx = 0
+                val primary = routes.first()
+                lastRenderedRouteRef = null
+                val progress = RouteEngine.evaluateProgress(primary, 0, fromLat, fromLon)
                 ActiveRouteHolder.update { progress }
                 binding.bottomNav.selectedItemId = R.id.nav_map
                 if (recenterCamera) {
@@ -3095,6 +3223,8 @@ class MainActivity : AppCompatActivity() {
         private const val SRC_CAMERAS = "uz-cameras-source"
         private const val LAYER_CAM_DOTS = "uz-cameras-dots"
         private const val LAYER_CAM_ICONS = "uz-cameras-icons"
+        private const val SRC_ROUTE_ALT = "uz-route-alt-source"
+        private const val LAYER_ROUTE_ALT = "uz-route-alt-layer"
         private const val SRC_ROUTE = "uz-route-source"
         private const val LAYER_ROUTE = "uz-route-layer"
         private const val SRC_USER_CURSOR = "uz-user-cursor-source"

@@ -27,7 +27,9 @@ class OverlayController(
     private val onAddMobileTripod: () -> Unit,
     private val onToggleMute: () -> Unit,
     private val onPowerOff: () -> Unit,
-    private val onToggleVehicleProfile: () -> Unit
+    private val onToggleVehicleProfile: () -> Unit,
+    private val initialPos: () -> Pair<Int, Int> = { 24 to 180 },
+    private val onPosSaved: (Int, Int) -> Unit = { _, _ -> }
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootView: View? = null
@@ -36,6 +38,7 @@ class OverlayController(
 
     private var tvProfile: TextView? = null
     private var tvSpeed: TextView? = null
+    private var tvRoadLimit: TextView? = null
     private var alertBox: LinearLayout? = null
     private var tvLimit: TextView? = null
     private var tvDistance: TextView? = null
@@ -56,6 +59,8 @@ class OverlayController(
         if (rootView != null || !canDraw()) return
 
         val view = LayoutInflater.from(context).inflate(R.layout.overlay_radar_widget, null)
+        val dm = context.resources.displayMetrics
+        val (savedX, savedY) = initialPos()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -64,14 +69,15 @@ class OverlayController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 180
+            x = savedX.coerceIn(0, (dm.widthPixels - 180).coerceAtLeast(0))
+            y = savedY.coerceIn(0, (dm.heightPixels - 180).coerceAtLeast(0))
         }
 
         val card = view.findViewById<LinearLayout>(R.id.overlayRoot)
         cardRoot = card
         tvProfile = view.findViewById(R.id.tvOverlayProfile)
         tvSpeed = view.findViewById(R.id.tvOverlaySpeed)
+        tvRoadLimit = view.findViewById(R.id.tvOverlayRoadLimit)
         alertBox = view.findViewById(R.id.overlayAlertBox)
         tvLimit = view.findViewById(R.id.tvOverlayLimit)
         tvDistance = view.findViewById(R.id.tvOverlayDistance)
@@ -142,8 +148,10 @@ class OverlayController(
                     val dy = (event.rawY - initialTouchY).toInt()
                     if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) {
                         moved = true
-                        params.x = initialX + dx
-                        params.y = initialY + dy
+                        val maxX = (dm.widthPixels - view.width).coerceAtLeast(100)
+                        val maxY = (dm.heightPixels - view.height).coerceAtLeast(100)
+                        params.x = (initialX + dx).coerceIn(0, maxX)
+                        params.y = (initialY + dy).coerceIn(0, maxY)
                         runCatching { windowManager.updateViewLayout(view, params) }
                     }
                     true
@@ -151,6 +159,8 @@ class OverlayController(
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
                         toggleMenu()
+                    } else {
+                        onPosSaved(params.x, params.y)
                     }
                     true
                 }
@@ -184,6 +194,7 @@ class OverlayController(
 
         val alert = state.activeAlert
         if (alert != null) {
+            tvRoadLimit?.visibility = View.GONE
             alertBox?.visibility = View.VISIBLE
             tvLimit?.text = alert.effectiveSpeedLimit.toString()
             tvDistance?.text = if (alert.isRearPostPass) "+${alert.distanceMeters} m" else "${alert.distanceMeters} m"
@@ -229,6 +240,13 @@ class OverlayController(
             }
         } else {
             alertBox?.visibility = View.GONE
+            val roadLim = state.roadSpeedLimit
+            if (roadLim != null) {
+                tvRoadLimit?.visibility = View.VISIBLE
+                tvRoadLimit?.text = roadLim.toString()
+            } else {
+                tvRoadLimit?.visibility = View.GONE
+            }
             card.setBackgroundResource(R.drawable.bg_overlay_card_safe)
             tvSpeed?.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
         }
@@ -242,6 +260,7 @@ class OverlayController(
         layoutParams = null
         tvProfile = null
         tvSpeed = null
+        tvRoadLimit = null
         alertBox = null
         tvLimit = null
         tvDistance = null

@@ -29,7 +29,18 @@ enum class CameraType(
     MOBILE_ZONE("Mobil uchoyoq / Ko'chma", "Kóshpeli úshayaq / radar", "MOBIL", "Мобильный / Тренога", "Mobile / Tripod"),
     AVERAGE_ZONE("O'rtacha tezlik (Avtodoriya)", "Ortasha tezlik (Avtodoriya)", "AVTODORIYA", "Средняя скорость", "Average Speed Zone"),
     POLICE_POST("YPX / Politsiya posti", "JPX / Politsiya postı", "YPX POST", "Пост ДПС / ГАИ", "Police Post"),
-    DUMMY_RADAR("Radar mulyaji", "Radar mulyajı", "MULYAJ", "Муляж радара", "Dummy Radar");
+    DUMMY_RADAR("Radar mulyaji", "Radar mulyajı", "MULYAJ", "Муляж радара", "Dummy Radar"),
+    SPEED_BUMP("Sun'iy notekislik", "Jasanlı tegissizlik", "TRAMPLIN", "Искусственная неровность", "Speed Bump"),
+    PEDESTRIAN_CROSS("Piyodalar o'tish joyi", "Piyadalar ótiw ornı", "PIYODA", "Пешеходный переход", "Pedestrian Crossing"),
+    RAILWAY_CROSS("Temir yo'l kesishmasi", "Temir jol kesilispesi", "TEMIR YO'L", "Ж/Д переезд", "Railway Crossing"),
+    DANGER_TURN("Xavfli burilish / chorraha", "Qáwipli burılıs", "XAVFLI", "Опасный поворот", "Dangerous Turn");
+
+    val isHazardOnly: Boolean
+        get() = this == DUMMY_RADAR ||
+            this == SPEED_BUMP ||
+            this == PEDESTRIAN_CROSS ||
+            this == RAILWAY_CROSS ||
+            this == DANGER_TURN
 
     companion object {
         fun fromString(value: String?): CameraType {

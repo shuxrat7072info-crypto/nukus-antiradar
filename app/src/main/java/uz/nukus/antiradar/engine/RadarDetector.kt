@@ -124,11 +124,11 @@ class RadarDetector {
                 }
             }
 
-            // Prefer real cameras over dummy radars when both are within range
-            val replacesDummy = bestCamera?.type == CameraType.DUMMY_RADAR && camera.type != CameraType.DUMMY_RADAR
-            val sameDummyTier = (bestCamera == null) ||
-                (bestCamera.type == CameraType.DUMMY_RADAR) == (camera.type == CameraType.DUMMY_RADAR)
-            if (replacesDummy || (sameDummyTier && dist < bestDistance)) {
+            // Prefer real enforcement cameras over hazard/dummy markers when both are within range
+            val replacesHazard = (bestCamera?.type?.isHazardOnly == true) && !camera.type.isHazardOnly
+            val sameTier = (bestCamera == null) ||
+                (bestCamera.type.isHazardOnly == camera.type.isHazardOnly)
+            if (replacesHazard || (sameTier && dist < bestDistance)) {
                 bestDistance = dist
                 bestCamera = camera
                 bestIsRearPostPass = isRearPostPassCandidate
@@ -179,8 +179,8 @@ class RadarDetector {
             -1
         }
 
-        val isDummy = target.type == CameraType.DUMMY_RADAR
-        val isOverspeed = !isDummy && (
+        val isHazardOnly = target.type.isHazardOnly
+        val isOverspeed = !isHazardOnly && (
             speedKmh > (effectiveLimit + toleranceKmh) ||
                 (avgZoneSpeed > (effectiveLimit + toleranceKmh))
             )

@@ -44,7 +44,8 @@ data class RadarUiState(
     val maxSpeedKmh: Int = 0,
     val avgSpeedKmh: Int = 0,
     val camerasAlertedCount: Int = 0,
-    val overspeedEventsCount: Int = 0
+    val overspeedEventsCount: Int = 0,
+    val roadSpeedLimit: Int? = null
 )
 
 object RadarStateHolder {

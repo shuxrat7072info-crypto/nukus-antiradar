@@ -42,16 +42,25 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
     private val availableAssetClips: Set<String> = runCatching {
         val set = HashSet<String>()
+        fun isAudio(n: String) = n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".ogg")
         appCtx.assets.list("voice")?.forEach { name ->
-            if (name.endsWith(".mp3")) set.add("voice/$name")
+            if (isAudio(name)) set.add("voice/$name")
         }
         for (langDir in listOf("uz", "ru")) {
             appCtx.assets.list("voice/$langDir")?.forEach { name ->
-                if (name.endsWith(".mp3")) set.add("voice/$langDir/$name")
+                if (isAudio(name)) set.add("voice/$langDir/$name")
             }
         }
         set
     }.getOrDefault(emptySet())
+
+    private fun resolveToneAsset(baseName: String): String? {
+        for (ext in listOf("wav", "mp3", "ogg")) {
+            val candidate = "voice/$baseName.$ext"
+            if (candidate in availableAssetClips) return candidate
+        }
+        return null
+    }
 
     private val toneGenerator = runCatching {
         ToneGenerator(AudioManager.STREAM_ALARM, 95)
@@ -120,8 +129,8 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             }
 
             if (soundMode == SoundMode.BEEP_ONLY) {
-                val beepClip = if (alert.isOverspeed) "voice/beep.mp3" else "voice/chime.mp3"
-                if (beepClip in availableAssetClips) {
+                val beepClip = resolveToneAsset(if (alert.isOverspeed) "beep" else "chime")
+                if (beepClip != null) {
                     playAssetSequence(listOf(beepClip), useAudioFocus)
                 } else {
                     val (tone, dur) = when (alert.stage) {
@@ -183,7 +192,8 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             val path = if (packLang != null) "voice/$packLang/$clipName.mp3" else ""
             if (path in availableAssetClips) {
                 if (useAudioFocus) requestDuckFocus()
-                playAssetSequence(listOf("voice/chime.mp3", path).filter { it in availableAssetClips }, useAudioFocus)
+                val clips = listOfNotNull(resolveToneAsset("chime"), path)
+                playAssetSequence(clips, useAudioFocus)
             } else if (ttsReady) {
                 if (useAudioFocus) requestDuckFocus()
                 val code = resolveVoiceCode(appLanguage, voiceLanguage) ?: "uz"
@@ -240,8 +250,8 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
     private fun buildRadarAssetQueue(alert: RadarAlert, lang: String): List<String> {
         val list = ArrayList<String>(4)
-        val beep = if (alert.isOverspeed) "voice/beep.mp3" else "voice/chime.mp3"
-        if (beep in availableAssetClips) list.add(beep)
+        val beep = resolveToneAsset(if (alert.isOverspeed) "beep" else "chime")
+        if (beep != null) list.add(beep)
 
         if (alert.isOverspeed) {
             val ov = if (alert.avgZoneSpeedKmh > 0) {
@@ -264,6 +274,10 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             CameraType.MOBILE_ZONE, CameraType.POLICE_POST -> "mobile.mp3"
             CameraType.AVERAGE_ZONE -> "zone_enter.mp3"
             CameraType.DUMMY_RADAR -> "dummy.mp3"
+            CameraType.SPEED_BUMP -> "bump.mp3"
+            CameraType.PEDESTRIAN_CROSS -> "crosswalk.mp3"
+            CameraType.RAILWAY_CROSS -> "railway.mp3"
+            CameraType.DANGER_TURN -> "danger.mp3"
         }
         val fullType = "voice/$lang/$typeClip"
         if (fullType in availableAssetClips) list.add(fullType)
@@ -274,9 +288,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             if (distPath in availableAssetClips) list.add(distPath)
         }
 
-        val limRounded = ((alert.effectiveSpeedLimit + 5) / 10) * 10
-        val limitPath = "voice/$lang/limit_$limRounded.mp3"
-        if (limitPath in availableAssetClips) list.add(limitPath)
+        if (!alert.camera.type.isHazardOnly) {
+            val limRounded = ((alert.effectiveSpeedLimit + 5) / 10) * 10
+            val limitPath = "voice/$lang/limit_$limRounded.mp3"
+            if (limitPath in availableAssetClips) list.add(limitPath)
+        }
 
         return list
     }

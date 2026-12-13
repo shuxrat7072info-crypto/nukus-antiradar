@@ -95,6 +95,18 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_STOP_POWER, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_STOP_POWER, value).apply()
 
+    var autoStartOnBluetooth: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_START_BT, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_START_BT, value).apply()
+
+    var overlayPosX: Int
+        get() = prefs.getInt(KEY_OVERLAY_X, 24)
+        set(value) = prefs.edit().putInt(KEY_OVERLAY_X, value).apply()
+
+    var overlayPosY: Int
+        get() = prefs.getInt(KEY_OVERLAY_Y, 180)
+        set(value) = prefs.edit().putInt(KEY_OVERLAY_Y, value).apply()
+
     var quietCityMode: Boolean
         get() = prefs.getBoolean(KEY_QUIET_CITY, false)
         set(value) = prefs.edit().putBoolean(KEY_QUIET_CITY, value).apply()
@@ -159,6 +171,9 @@ class RadarSettings(context: Context) {
         private const val KEY_AUDIO_FOCUS = "audio_focus_enabled"
         private const val KEY_AUTO_START_POWER = "auto_start_on_power"
         private const val KEY_AUTO_STOP_POWER = "auto_stop_on_power"
+        private const val KEY_AUTO_START_BT = "auto_start_on_bt"
+        private const val KEY_OVERLAY_X = "overlay_pos_x"
+        private const val KEY_OVERLAY_Y = "overlay_pos_y"
         private const val KEY_QUIET_CITY = "quiet_city_mode"
         private const val KEY_MUTE_CALL = "mute_during_call"
         private const val KEY_FLASH_OVERSPEED = "flash_on_overspeed"

@@ -1,0 +1,210 @@
+package uz.nukus.antiradar
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uz.nukus.antiradar.engine.AlertStage
+import uz.nukus.antiradar.engine.GeoUtils
+import uz.nukus.antiradar.engine.RadarDetector
+import uz.nukus.antiradar.model.BeamDirection
+import uz.nukus.antiradar.model.CameraType
+import uz.nukus.antiradar.model.RadarCamera
+
+class RadarDetectorTest {
+
+    @Test
+    fun ignoresAlertsWhenStationaryOrBelowMinSpeed() {
+        val detector = RadarDetector()
+        val cam = RadarCamera("c1", 42.4628, 59.6166, speedLimit = 60, bearing = 0.0)
+        val alert = detector.evaluate(
+            lat = 42.4619,
+            lon = 59.6166,
+            speedKmh = 3,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(cam),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = true,
+            toleranceKmh = 5
+        )
+        assertNull(alert)
+    }
+
+    @Test
+    fun dropsPassedFrontCameraAndSelectsNextAhead() {
+        val detector = RadarDetector()
+        // User at 42.4619 heading North (bearing 0).
+        // camPassed is 30m behind user (south: 42.46163).
+        // camAhead is 120m ahead of user (north: 42.46298).
+        val camPassed = RadarCamera("passed", 42.46163, 59.6166, speedLimit = 60, bearing = 0.0)
+        val camAhead = RadarCamera("ahead", 42.46298, 59.6166, speedLimit = 60, bearing = 0.0)
+
+        val alert = detector.evaluate(
+            lat = 42.4619,
+            lon = 59.6166,
+            speedKmh = 68,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(camPassed, camAhead),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = true,
+            toleranceKmh = 5
+        )
+        assertNotNull(alert)
+        assertEquals("ahead", alert!!.camera.id)
+        assertTrue(alert.isOverspeed)
+        assertEquals(AlertStage.OVERSPEED, alert.stage)
+    }
+
+    @Test
+    fun appliesTruckSpeedCapAndHazardNoOverspeedRule() {
+        val detector = RadarDetector()
+        val highwayCam = RadarCamera("h1", 42.4640, 59.6166, speedLimit = 100, bearing = 0.0)
+        val truckAlert = detector.evaluate(
+            lat = 42.4619,
+            lon = 59.6166,
+            speedKmh = 78,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(highwayCam),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = true,
+            toleranceKmh = 5,
+            truckMode = true
+        )
+        assertNotNull(truckAlert)
+        assertEquals(70, truckAlert!!.effectiveSpeedLimit)
+        assertTrue(truckAlert.isOverspeed)
+
+        val bumpDetector = RadarDetector()
+        val speedBump = RadarCamera(
+            id = "b1",
+            lat = 42.4626,
+            lon = 59.6166,
+            speedLimit = 30,
+            bearing = 0.0,
+            type = CameraType.SPEED_BUMP
+        )
+        val bumpAlert = bumpDetector.evaluate(
+            lat = 42.4619,
+            lon = 59.6166,
+            speedKmh = 45,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(speedBump),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = true,
+            toleranceKmh = 5
+        )
+        assertNotNull(bumpAlert)
+        assertFalse(bumpAlert!!.isOverspeed)
+    }
+
+    @Test
+    fun prefersRealCameraOverCloserDummy() {
+        val detector = RadarDetector()
+        val dummyNear = RadarCamera(
+            "d1",
+            42.4624,
+            59.6166,
+            speedLimit = 60,
+            bearing = 0.0,
+            type = CameraType.DUMMY_RADAR
+        )
+        val realFar = RadarCamera(
+            "r1",
+            42.4632,
+            59.6166,
+            speedLimit = 60,
+            bearing = 0.0,
+            type = CameraType.SPEED
+        )
+        val alert = detector.evaluate(
+            lat = 42.4619,
+            lon = 59.6166,
+            speedKmh = 55,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(dummyNear, realFar),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = false,
+            toleranceKmh = 5
+        )
+        assertNotNull(alert)
+        assertEquals("r1", alert!!.camera.id)
+    }
+
+    @Test
+    fun rearBeamTriggersPostPassAlert() {
+        val detector = RadarDetector()
+        val rearCam = RadarCamera(
+            id = "rear1",
+            lat = 42.4622,
+            lon = 59.6166,
+            speedLimit = 60,
+            bearing = 180.0,
+            beamDirection = BeamDirection.REAR
+        )
+        val t0 = 100_000L
+        // Approaching within 55m
+        val approachAlert = detector.evaluate(
+            lat = 42.4619,
+            lon = 59.6166,
+            speedKmh = 58,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(rearCam),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = false,
+            toleranceKmh = 5,
+            nowMs = t0
+        )
+        assertNotNull(approachAlert)
+        // Passed 50m north (driving north, camera now behind)
+        val postPassAlert = detector.evaluate(
+            lat = 42.46265,
+            lon = 59.6166,
+            speedKmh = 58,
+            carBearing = 0f,
+            hasBearing = true,
+            cameras = listOf(rearCam),
+            baseAlertDistanceMeters = 550,
+            highwayModeAuto = false,
+            toleranceKmh = 5,
+            nowMs = t0 + 3000L
+        )
+        assertNotNull(postPassAlert)
+        assertTrue(postPassAlert!!.isRearPostPass)
+    }
+
+    @Test
+    fun detectsSpecificCityAndDistanceCorrectly() {
+        assertEquals("Nukus", GeoUtils.detectRegionName(42.4619, 59.6166, "uz"))
+        assertEquals("Nókis", GeoUtils.detectRegionName(42.4619, 59.6166, "kaa"))
+        assertEquals("Ходжейли", GeoUtils.detectRegionName(42.3980, 59.4480, "ru"))
+        assertEquals("Toshkent", GeoUtils.detectRegionName(41.3111, 69.2797, "uz"))
+        assertEquals(90.0, GeoUtils.angleDifference(350.0, 80.0), 0.1)
+    }
+
+    @Test
+    fun cameraJsonRoundtripPreservesHazardTypesAndBeams() {
+        val cam = RadarCamera(
+            id = "user_test_1",
+            lat = 42.465123,
+            lon = 59.614987,
+            speedLimit = 40,
+            bearing = 185.0,
+            type = CameraType.RAILWAY_CROSS,
+            name = "Temir yo'l",
+            source = "user",
+            beamDirection = BeamDirection.REAR,
+            pairId = "p1"
+        )
+        val parsed = RadarCamera.fromJson(cam.toJson())
+        assertEquals(cam, parsed)
+        assertTrue(parsed.type.isHazardOnly)
+    }
+}

@@ -28,6 +28,7 @@ import uz.nukus.antiradar.R
 import uz.nukus.antiradar.audio.AlertAudioManager
 import uz.nukus.antiradar.data.AppStrings
 import uz.nukus.antiradar.data.CameraRepository
+import uz.nukus.antiradar.data.PeriodReportSummary
 import uz.nukus.antiradar.data.RadarSettings
 import uz.nukus.antiradar.data.SoundMode
 import uz.nukus.antiradar.data.TripReportRepository
@@ -35,6 +36,7 @@ import uz.nukus.antiradar.engine.GeoUtils
 import uz.nukus.antiradar.engine.LocationHelper
 import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.engine.RadarStateHolder
+import uz.nukus.antiradar.integration.ReportImageGenerator
 import uz.nukus.antiradar.integration.TelegramReporter
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.navigation.ActiveRouteHolder
@@ -82,6 +84,10 @@ class RadarService : Service() {
     private var lastNavPromptTier = 0
     private var lastRerouteMs = 0L
     private var isRerouting = false
+    private var currentRoadSpeedLimit: Int? = null
+    private var lastRoadLimitCheckMs = 0L
+    private var lastRoadLimitLat = 0.0
+    private var lastRoadLimitLon = 0.0
 
     override fun onCreate() {
         super.onCreate()
@@ -99,7 +105,12 @@ class RadarService : Service() {
             onAddMobileTripod = { quickAddCurrentLocation(CameraType.MOBILE_ZONE) },
             onToggleMute = { toggleMuteFromOverlay() },
             onPowerOff = { stopRadar() },
-            onToggleVehicleProfile = { toggleVehicleProfileFromOverlay() }
+            onToggleVehicleProfile = { toggleVehicleProfileFromOverlay() },
+            initialPos = { settings.overlayPosX to settings.overlayPosY },
+            onPosSaved = { x, y ->
+                settings.overlayPosX = x
+                settings.overlayPosY = y
+            }
         )
         createNotificationChannel()
     }
@@ -160,7 +171,7 @@ class RadarService : Service() {
                 RadarStateHolder.update { it.copy(isOverlayActive = false) }
             }
             else -> {
-                startForeground(NOTIFICATION_ID, buildNotification("UZ Antiradar faol"))
+                startForeground(NOTIFICATION_ID, buildNotification(AppStrings.notifActive(settings.appLanguage)))
                 startLocationUpdates()
                 if (currentSessionId <= 0L) {
                     sessionStartMs = System.currentTimeMillis()
@@ -331,6 +342,7 @@ class RadarService : Service() {
         }
 
         evaluateActiveRoute(location.latitude, location.longitude)
+        maybeRefreshRoadSpeedLimit(location.latitude, location.longitude, nowMs)
 
         if (nowMs - lastSessionFlushMs >= 5_000L) {
             lastSessionFlushMs = nowMs
@@ -411,7 +423,8 @@ class RadarService : Service() {
                 maxSpeedKmh = maxSpeedKmh,
                 avgSpeedKmh = avgSpeed,
                 camerasAlertedCount = detector.totalAlertedCameras,
-                overspeedEventsCount = overspeedEventsCount
+                overspeedEventsCount = overspeedEventsCount,
+                roadSpeedLimit = effectiveRoadLimit()
             )
         }
 
@@ -447,6 +460,34 @@ class RadarService : Service() {
             regionName = regionName,
             endedAt = nowMs
         )
+    }
+
+    private fun effectiveRoadLimit(): Int? {
+        val raw = currentRoadSpeedLimit ?: return null
+        return if (settings.truckMode && raw > 70) 70 else raw
+    }
+
+    private fun maybeRefreshRoadSpeedLimit(lat: Double, lon: Double, nowMs: Long) {
+        val movedM = if (lastRoadLimitCheckMs == 0L) {
+            Double.MAX_VALUE
+        } else {
+            GeoUtils.distanceMeters(lastRoadLimitLat, lastRoadLimitLon, lat, lon)
+        }
+        if (lastRoadLimitCheckMs != 0L && (nowMs - lastRoadLimitCheckMs) < 20_000L && movedM < 160.0) {
+            return
+        }
+        lastRoadLimitCheckMs = nowMs
+        lastRoadLimitLat = lat
+        lastRoadLimitLon = lon
+        serviceScope.launch {
+            val lim = RouteEngine.fetchRoadSpeedLimit(lat, lon)
+            if (lim != null && lim != currentRoadSpeedLimit) {
+                currentRoadSpeedLimit = lim
+                val effective = effectiveRoadLimit()
+                RadarStateHolder.update { it.copy(roadSpeedLimit = effective) }
+                mainHandler.post { overlayController.update(RadarStateHolder.state.value) }
+            }
+        }
     }
 
     private fun evaluateActiveRoute(lat: Double, lon: Double) {
@@ -590,8 +631,9 @@ class RadarService : Service() {
         val region = RadarStateHolder.state.value.detectedRegion
         flushSessionToDb(region, avgSpeed)
 
-        val dist = tripDistanceMeters
-        val durSec = if (sessionStartMs > 0L) (System.currentTimeMillis() - sessionStartMs) / 1000L else 0L
+        val now = System.currentTimeMillis()
+        val startMs = if (sessionStartMs > 0L) sessionStartMs else now
+        val durSec = (now - startMs) / 1000L
         val cams = detector.totalAlertedCameras
         val overs = overspeedEventsCount
         val mSpd = maxSpeedKmh
@@ -600,12 +642,46 @@ class RadarService : Service() {
         ) {
             val token = settings.telegramBotToken
             val chatId = settings.telegramChatId
+            val appLang = settings.appLanguage
             val msg = TelegramReporter.formatTripFinished(dist, durSec, mSpd, avgSpeed, cams, overs, region)
+            val snapSummary = PeriodReportSummary(
+                fromMs = startMs,
+                toMs = now,
+                tripCount = 1,
+                totalDistanceKm = dist / 1000.0,
+                totalDurationMinutes = (durSec / 60L).toInt().coerceAtLeast(1),
+                maxSpeedKmh = mSpd,
+                avgSpeedKmh = avgSpeed,
+                totalCamerasPassed = cams,
+                totalOverspeeds = overs,
+                safetyScore = (100 - overs * 8 - if (mSpd > 130) 10 else 0).coerceIn(15, 100),
+                topRegion = region,
+                dailyBreakdown = emptyList(),
+                overspeedCameraNames = emptyList()
+            )
+            val appCtx = applicationContext
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                TelegramReporter.sendMessage(token, chatId, msg)
+                val pngRes = runCatching {
+                    ReportImageGenerator.writeReportPngToCache(
+                        appCtx,
+                        snapSummary,
+                        AppStrings.periodDailyLabel(appLang),
+                        appLang
+                    )
+                }
+                val pngFile = pngRes.getOrNull()
+                if (pngFile != null) {
+                    val sent = TelegramReporter.sendPhoto(token, chatId, pngFile, msg)
+                    if (sent.isFailure) {
+                        TelegramReporter.sendMessage(token, chatId, msg)
+                    }
+                } else {
+                    TelegramReporter.sendMessage(token, chatId, msg)
+                }
             }
         }
         currentSessionId = -1L
+        currentRoadSpeedLimit = null
         lastLocation = null
         lastOdometerLoc = null
         lastStableSpeedKmh = 0
@@ -618,7 +694,8 @@ class RadarService : Service() {
             it.copy(
                 isRunning = false,
                 activeAlert = null,
-                isOverlayActive = false
+                isOverlayActive = false,
+                roadSpeedLimit = null
             )
         }
         stopForeground(STOP_FOREGROUND_REMOVE)

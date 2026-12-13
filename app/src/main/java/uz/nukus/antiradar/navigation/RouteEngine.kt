@@ -320,15 +320,33 @@ object RouteEngine {
         destName: String,
         cameras: List<RadarCamera>,
         travelMode: TravelMode = TravelMode.DRIVING
-    ): Result<NavRoute> = withContext(Dispatchers.IO) {
+    ): Result<NavRoute> = fetchRouteAlternatives(
+        fromLat = fromLat,
+        fromLon = fromLon,
+        toLat = toLat,
+        toLon = toLon,
+        destName = destName,
+        cameras = cameras,
+        travelMode = travelMode
+    ).map { it.first() }
+
+    suspend fun fetchRouteAlternatives(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        destName: String,
+        cameras: List<RadarCamera>,
+        travelMode: TravelMode = TravelMode.DRIVING
+    ): Result<List<NavRoute>> = withContext(Dispatchers.IO) {
         runCatching {
             val urls = when (travelMode) {
                 TravelMode.WALKING -> listOf(
-                    "https://routing.openstreetmap.de/routed-foot/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true",
-                    "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true"
+                    "https://routing.openstreetmap.de/routed-foot/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&alternatives=false",
+                    "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&alternatives=false"
                 )
                 TravelMode.DRIVING, TravelMode.TRANSIT -> listOf(
-                    "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true"
+                    "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&alternatives=true"
                 )
             }
 
@@ -348,58 +366,108 @@ object RouteEngine {
                 }
             }
             val validRoot = root ?: throw (lastError ?: IllegalStateException("Marshrut topilmadi"))
-            val routeObj = validRoot.getJSONArray("routes").getJSONObject(0)
-            val totalDist = routeObj.getDouble("distance")
-            val rawDur = routeObj.getDouble("duration")
-            val totalDur = when (travelMode) {
-                TravelMode.WALKING -> if (usedFootServer) rawDur else (totalDist / 1.35).coerceAtLeast(30.0)
-                TravelMode.TRANSIT -> (totalDist / 5.8) + 180.0
-                TravelMode.DRIVING -> rawDur
-            }
+            val routesArr = validRoot.getJSONArray("routes")
+            val parsedRoutes = ArrayList<NavRoute>(routesArr.length().coerceAtMost(3))
+            for (rIdx in 0 until routesArr.length().coerceAtMost(3)) {
+                val routeObj = routesArr.getJSONObject(rIdx)
+                val totalDist = routeObj.getDouble("distance")
+                val rawDur = routeObj.getDouble("duration")
+                val totalDur = when (travelMode) {
+                    TravelMode.WALKING -> if (usedFootServer) rawDur else (totalDist / 1.35).coerceAtLeast(30.0)
+                    TravelMode.TRANSIT -> (totalDist / 5.8) + 180.0
+                    TravelMode.DRIVING -> rawDur
+                }
 
-            val coordsArr = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
-            val points = ArrayList<LatLon>(coordsArr.length())
-            for (i in 0 until coordsArr.length()) {
-                val pt = coordsArr.getJSONArray(i)
-                points.add(LatLon(pt.getDouble(1), pt.getDouble(0)))
-            }
+                val coordsArr = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
+                val points = ArrayList<LatLon>(coordsArr.length())
+                for (i in 0 until coordsArr.length()) {
+                    val pt = coordsArr.getJSONArray(i)
+                    points.add(LatLon(pt.getDouble(1), pt.getDouble(0)))
+                }
 
-            val steps = ArrayList<NavStep>()
-            val legs = routeObj.optJSONArray("legs")
-            if (legs != null && legs.length() > 0) {
-                val stepsArr = legs.getJSONObject(0).optJSONArray("steps")
-                if (stepsArr != null) {
-                    for (i in 0 until stepsArr.length()) {
-                        val s = stepsArr.getJSONObject(i)
-                        val man = s.getJSONObject("maneuver")
-                        val loc = man.getJSONArray("location")
-                        steps.add(
-                            NavStep(
-                                maneuverType = man.optString("type", "turn"),
-                                modifier = man.optString("modifier", "straight"),
-                                roadName = s.optString("name", ""),
-                                lat = loc.getDouble(1),
-                                lon = loc.getDouble(0),
-                                distanceMeters = s.optDouble("distance", 0.0)
+                val steps = ArrayList<NavStep>()
+                val legs = routeObj.optJSONArray("legs")
+                if (legs != null && legs.length() > 0) {
+                    val stepsArr = legs.getJSONObject(0).optJSONArray("steps")
+                    if (stepsArr != null) {
+                        for (i in 0 until stepsArr.length()) {
+                            val s = stepsArr.getJSONObject(i)
+                            val man = s.getJSONObject("maneuver")
+                            val loc = man.getJSONArray("location")
+                            steps.add(
+                                NavStep(
+                                    maneuverType = man.optString("type", "turn"),
+                                    modifier = man.optString("modifier", "straight"),
+                                    roadName = s.optString("name", ""),
+                                    lat = loc.getDouble(1),
+                                    lon = loc.getDouble(0),
+                                    distanceMeters = s.optDouble("distance", 0.0)
+                                )
                             )
-                        )
+                        }
+                    }
+                }
+
+                val camCount = if (travelMode == TravelMode.WALKING) 0 else countCamerasAlongRoute(points, cameras)
+                parsedRoutes.add(
+                    NavRoute(
+                        destinationName = destName,
+                        destLat = toLat,
+                        destLon = toLon,
+                        points = points,
+                        steps = steps,
+                        totalDistanceMeters = totalDist,
+                        totalDurationSeconds = totalDur,
+                        camerasOnRouteCount = camCount,
+                        travelMode = travelMode
+                    )
+                )
+            }
+            if (parsedRoutes.isEmpty()) error("Marshrut topilmadi")
+            parsedRoutes
+        }
+    }
+
+    private val roadLimitCache = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 80
+    }
+
+    suspend fun fetchRoadSpeedLimit(lat: Double, lon: Double): Int? = withContext(Dispatchers.IO) {
+        val cellKey = "${(lat * 800).toInt()}_${(lon * 800).toInt()}"
+        synchronized(roadLimitCache) {
+            roadLimitCache[cellKey]?.let { return@withContext it }
+        }
+        runCatching {
+            val q = "[out:json][timeout:6];way(around:28,$lat,$lon)[\"highway\"];out tags 4;"
+            val url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(q, "UTF-8")
+            val json = JSONObject(httpGet(url))
+            val elems = json.optJSONArray("elements") ?: return@runCatching null
+            var explicitLimit: Int? = null
+            var classFallback: Int? = null
+            for (i in 0 until elems.length()) {
+                val tags = elems.getJSONObject(i).optJSONObject("tags") ?: continue
+                val maxStr = tags.optString("maxspeed", "").trim()
+                val parsed = maxStr.takeWhile { it.isDigit() }.toIntOrNull()
+                if (parsed != null && parsed in 10..130) {
+                    explicitLimit = parsed
+                    break
+                }
+                if (classFallback == null) {
+                    classFallback = when (tags.optString("highway", "")) {
+                        "motorway", "trunk" -> 100
+                        "primary" -> 70
+                        "secondary", "tertiary", "residential", "unclassified" -> 60
+                        "living_street", "service" -> 20
+                        else -> null
                     }
                 }
             }
-
-            val camCount = if (travelMode == TravelMode.WALKING) 0 else countCamerasAlongRoute(points, cameras)
-            NavRoute(
-                destinationName = destName,
-                destLat = toLat,
-                destLon = toLon,
-                points = points,
-                steps = steps,
-                totalDistanceMeters = totalDist,
-                totalDurationSeconds = totalDur,
-                camerasOnRouteCount = camCount,
-                travelMode = travelMode
-            )
-        }
+            val result = explicitLimit ?: classFallback
+            if (result != null) {
+                synchronized(roadLimitCache) { roadLimitCache[cellKey] = result }
+            }
+            result
+        }.getOrNull()
     }
 
     private fun countCamerasAlongRoute(points: List<LatLon>, cameras: List<RadarCamera>): Int {

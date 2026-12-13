@@ -47,6 +47,19 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tvOverlayRoadLimit"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/bg_speed_sign"
+            android:gravity="center"
+            android:text="60"
+            android:textColor="#0D1117"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/overlayAlertBox"
             android:layout_width="wrap_content"

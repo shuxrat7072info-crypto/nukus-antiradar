@@ -690,6 +690,64 @@
                         android:textSize="18sp"
                         android:textStyle="bold" />
                 </LinearLayout>
+
+                <!-- Alternative Routes Selector Bar -->
+                <LinearLayout
+                    android:id="@+id/altRoutesBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAltRoute0"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/accent_blue"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:text="#1"
+                        android:textColor="@color/text_primary"
+                        android:textSize="10sp"
+                        app:cornerRadius="10dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAltRoute1"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/surface_dark"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:text="#2"
+                        android:textColor="@color/text_primary"
+                        android:textSize="10sp"
+                        app:cornerRadius="10dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAltRoute2"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/surface_dark"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="6dp"
+                        android:text="#3"
+                        android:textColor="@color/text_primary"
+                        android:textSize="10sp"
+                        android:visibility="gone"
+                        app:cornerRadius="10dp" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- ContraCam-style Quick Mute & Street Pill on Map -->
@@ -1572,16 +1630,37 @@
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnSafetyRemindersSetting"
                         style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="match_parent"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:minHeight="36dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:maxLines="1"
                         android:ellipsize="end"
-                        android:paddingHorizontal="8dp"
+                        android:paddingHorizontal="6dp"
                         android:paddingVertical="4dp"
-                        android:text="Kamar / 2s charchoq eslatmasi: ON"
+                        android:text="Kamar / 2s charchoq: ON"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/divider_dark" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAutoBluetoothSetting"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="36dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="4dp"
+                        android:text="Bluetooth avto-start: OFF"
                         android:textColor="@color/text_primary"
                         android:textSize="11sp"
                         app:strokeColor="@color/divider_dark" />

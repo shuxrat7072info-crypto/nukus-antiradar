@@ -695,4 +695,118 @@ object AppStrings {
         AppLanguage.RU -> "В базе: $totalCameras • Удержание → добавить"
         AppLanguage.EN -> "Database: $totalCameras • Long press → add"
     }
+
+    fun autoBluetoothSetting(l: AppLanguage, on: Boolean) = when (l) {
+        AppLanguage.UZ -> if (on) "Bluetooth avto-start: ON" else "Bluetooth avto-start: OFF"
+        AppLanguage.KAA -> if (on) "Bluetooth avto-start: ON" else "Bluetooth avto-start: OFF"
+        AppLanguage.RU -> if (on) "Bluetooth авто-старт: ВКЛ" else "Bluetooth авто-старт: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Bluetooth auto-start: ON" else "Bluetooth auto-start: OFF"
+    }
+
+    fun notifActive(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "UZ Antiradar faol"
+        AppLanguage.KAA -> "UZ Antiradar aktiv"
+        AppLanguage.RU -> "UZ Antiradar активен"
+        AppLanguage.EN -> "UZ Antiradar active"
+    }
+
+    fun dialogSave(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Saqlash"
+        AppLanguage.KAA -> "Saqlaw"
+        AppLanguage.RU -> "Сохранить"
+        AppLanguage.EN -> "Save"
+    }
+
+    fun dialogCancel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Bekor qilish"
+        AppLanguage.KAA -> "Biykarlaw"
+        AppLanguage.RU -> "Отмена"
+        AppLanguage.EN -> "Cancel"
+    }
+
+    fun dialogClose(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Yopish"
+        AppLanguage.KAA -> "Jabıw"
+        AppLanguage.RU -> "Закрыть"
+        AppLanguage.EN -> "Close"
+    }
+
+    fun dialogYes(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Ha"
+        AppLanguage.KAA -> "Awa"
+        AppLanguage.RU -> "Да"
+        AppLanguage.EN -> "Yes"
+    }
+
+    fun addCameraTitle(l: AppLanguage, region: String) = when (l) {
+        AppLanguage.UZ -> "Yangi kamera qo'shish ($region)"
+        AppLanguage.KAA -> "Jańa kamera qosıw ($region)"
+        AppLanguage.RU -> "Добавить камеру ($region)"
+        AppLanguage.EN -> "Add Camera ($region)"
+    }
+
+    fun beamFrontLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Oldidan nazorat (bir nur)"
+        AppLanguage.KAA -> "Aldınan baqlaw (bir nur)"
+        AppLanguage.RU -> "В лоб (одно направление)"
+        AppLanguage.EN -> "Front beam (single)"
+    }
+
+    fun beamBothLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Ikki tomonlama nazorat"
+        AppLanguage.KAA -> "Eki tárepleme baqlaw"
+        AppLanguage.RU -> "В оба направления"
+        AppLanguage.EN -> "Both directions"
+    }
+
+    fun beamRearLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Orqadan nazorat (+100m)"
+        AppLanguage.KAA -> "Arqadan baqlaw (+100m)"
+        AppLanguage.RU -> "В спину (+100м)"
+        AppLanguage.EN -> "Rear beam (+100m)"
+    }
+
+    fun roadSpeedTag(l: AppLanguage, limit: Int) = when (l) {
+        AppLanguage.UZ -> "Yo'l limiti: $limit km/h"
+        AppLanguage.KAA -> "Jol limiti: $limit km/h"
+        AppLanguage.RU -> "Лимит дороги: $limit км/ч"
+        AppLanguage.EN -> "Road limit: $limit km/h"
+    }
+
+    fun altRouteChip(idx: Int, mins: Int, cams: Int, l: AppLanguage): String {
+        val minUnit = when (l) {
+            AppLanguage.RU -> "м"
+            AppLanguage.EN -> "m"
+            else -> "daq"
+        }
+        return "#${idx + 1}: $mins$minUnit • 📷$cams"
+    }
+
+    fun clearReportsTitle(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Hisobotlarni tozalash"
+        AppLanguage.KAA -> "Esabatlardı tazalaw"
+        AppLanguage.RU -> "Очистить отчёты"
+        AppLanguage.EN -> "Clear Reports"
+    }
+
+    fun clearReportsMsg(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Barcha oldingi safarlar va radar hodisalari bazadan o'chirilsinmi?"
+        AppLanguage.KAA -> "Barlıq burınǵı saparlar hám radar waqıyaları bazadan óshirilsin be?"
+        AppLanguage.RU -> "Удалить все сохранённые поездки и события радаров?"
+        AppLanguage.EN -> "Delete all recorded trips and radar events?"
+    }
+
+    fun resetDbTitle(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Bazani tiklash"
+        AppLanguage.KAA -> "Bazanı tiklew"
+        AppLanguage.RU -> "Сброс базы"
+        AppLanguage.EN -> "Reset Database"
+    }
+
+    fun resetDbMsg(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Barcha kameralar ilova ichidagi standart O'zbekiston bazasiga qaytarilsinmi?"
+        AppLanguage.KAA -> "Barlıq kameralar qosımsha ishindegi standart Ózbekstan bazasına qaytarılsın ba?"
+        AppLanguage.RU -> "Восстановить встроенную базу камер Узбекистана?"
+        AppLanguage.EN -> "Restore the built-in Uzbekistan camera database?"
+    }
 }
