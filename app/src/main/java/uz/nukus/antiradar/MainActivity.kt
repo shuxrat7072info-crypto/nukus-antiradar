@@ -628,8 +628,8 @@ class MainActivity : AppCompatActivity() {
         registeredIcons.clear()
 
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
-            applyMapLanguageAndHouseNumbers(style)
             ensureStyleLayers(style)
+            applyMapLanguageAndHouseNumbers(style)
             syncCameraSourceToMap()
             updateUserCursorOnMap(lastUserLat, lastUserLon, lastUserBearing)
             lastRenderedRouteRef = null
@@ -672,7 +672,13 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        val customIds = setOf(LAYER_CAM_ICONS, LAYER_USER_CURSOR, LAYER_DEST_FLAG, LAYER_HOUSE_NUMBERS)
+        val customIds = setOf(
+            LAYER_CAM_ICONS,
+            LAYER_USER_CURSOR,
+            LAYER_DEST_FLAG,
+            LAYER_HOUSE_NUMBERS,
+            LAYER_MAJOR_ROAD_NAMES
+        )
         val translatableSourceLayers = setOf(
             "place",
             "poi",
@@ -714,8 +720,11 @@ class MainActivity : AppCompatActivity() {
                 continue
             }
 
-            if (idLow.contains("shield") ||
-                idLow.contains("ref") ||
+            if (idLow.contains("shield")) {
+                sl.setProperties(PropertyFactory.symbolSpacing(480f))
+                continue
+            }
+            if (idLow.contains("ref") ||
                 idLow.contains("number") ||
                 idLow.contains("motorway") ||
                 idLow.contains("arrow") ||
@@ -724,8 +733,21 @@ class MainActivity : AppCompatActivity() {
             ) {
                 continue
             }
-            if (sl.id == "highway-name-minor") {
-                sl.minZoom = 14.2f
+            if (sl.id == "highway-name-major") {
+                // Rendered via higher-priority LAYER_MAJOR_ROAD_NAMES above shields/POIs
+                sl.setProperties(PropertyFactory.visibility(Property.NONE))
+                continue
+            }
+            if (sl.id == "highway-name-minor" || sl.id == "highway_name_other") {
+                sl.minZoom = 14.0f
+                sl.setProperties(
+                    PropertyFactory.textField(labelExpr),
+                    PropertyFactory.textColor(if (isNight) Color.parseColor("#CBD5E1") else Color.parseColor("#374151")),
+                    PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#0D1117") else Color.WHITE),
+                    PropertyFactory.textHaloWidth(1.8f),
+                    PropertyFactory.textMaxAngle(45f)
+                )
+                continue
             }
             if (srcLayer in translatableSourceLayers) {
                 sl.setProperties(PropertyFactory.textField(labelExpr))
@@ -768,6 +790,57 @@ class MainActivity : AppCompatActivity() {
                 existing.setProperties(
                     PropertyFactory.textColor(if (isNight) Color.parseColor("#F3F4F6") else Color.parseColor("#374151")),
                     PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#111827") else Color.WHITE)
+                )
+            }
+        }
+
+        if (vectorSourceId != null) {
+            val existingMajor = style.getLayer(LAYER_MAJOR_ROAD_NAMES) as? SymbolLayer
+            if (existingMajor == null) {
+                val majorLayer = SymbolLayer(LAYER_MAJOR_ROAD_NAMES, vectorSourceId).apply {
+                    sourceLayer = "transportation_name"
+                    minZoom = 11.5f
+                    setFilter(
+                        Expression.any(
+                            Expression.eq(Expression.get("class"), Expression.literal("motorway")),
+                            Expression.eq(Expression.get("class"), Expression.literal("trunk")),
+                            Expression.eq(Expression.get("class"), Expression.literal("primary")),
+                            Expression.eq(Expression.get("class"), Expression.literal("secondary")),
+                            Expression.eq(Expression.get("class"), Expression.literal("tertiary"))
+                        )
+                    )
+                    setProperties(
+                        PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+                        PropertyFactory.symbolSpacing(220f),
+                        PropertyFactory.textField(labelExpr),
+                        PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                        PropertyFactory.textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_MAP),
+                        PropertyFactory.textMaxAngle(45f),
+                        PropertyFactory.textSize(
+                            Expression.interpolate(
+                                Expression.linear(),
+                                Expression.zoom(),
+                                Expression.stop(12, 12.0f),
+                                Expression.stop(15, 14.5f),
+                                Expression.stop(17, 16.0f)
+                            )
+                        ),
+                        PropertyFactory.textColor(if (isNight) Color.parseColor("#F9FAFB") else Color.parseColor("#111827")),
+                        PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#0D1117") else Color.WHITE),
+                        PropertyFactory.textHaloWidth(2.2f),
+                        PropertyFactory.textPadding(2f)
+                    )
+                }
+                if (style.getLayer(LAYER_CAM_DOTS) != null) {
+                    style.addLayerBelow(majorLayer, LAYER_CAM_DOTS)
+                } else {
+                    style.addLayer(majorLayer)
+                }
+            } else {
+                existingMajor.setProperties(
+                    PropertyFactory.textField(labelExpr),
+                    PropertyFactory.textColor(if (isNight) Color.parseColor("#F9FAFB") else Color.parseColor("#111827")),
+                    PropertyFactory.textHaloColor(if (isNight) Color.parseColor("#0D1117") else Color.WHITE)
                 )
             }
         }
@@ -3234,5 +3307,6 @@ class MainActivity : AppCompatActivity() {
         private const val LAYER_DEST_FLAG = "uz-dest-flag-layer"
         private const val ICON_DEST_FLAG = "uz-dest-flag-icon"
         private const val LAYER_HOUSE_NUMBERS = "uz-house-numbers-layer"
+        private const val LAYER_MAJOR_ROAD_NAMES = "uz-major-road-names"
     }
 }
