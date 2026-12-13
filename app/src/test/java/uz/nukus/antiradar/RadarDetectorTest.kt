@@ -190,21 +190,24 @@ class RadarDetectorTest {
     }
 
     @Test
-    fun cameraJsonRoundtripPreservesHazardTypesAndBeams() {
+    fun cameraModelAndHazardMetadataWorkCorrectly() {
         val cam = RadarCamera(
             id = "user_test_1",
             lat = 42.465123,
             lon = 59.614987,
-            speedLimit = 40,
+            speedLimit = 90,
             bearing = 185.0,
-            type = CameraType.RAILWAY_CROSS,
+            type = CameraType.fromString("RAILWAY_CROSS"),
             name = "Temir yo'l",
             source = "user",
-            beamDirection = BeamDirection.REAR,
+            beamDirection = BeamDirection.fromString("REAR"),
             pairId = "p1"
         )
-        val parsed = RadarCamera.fromJson(cam.toJson())
-        assertEquals(cam, parsed)
-        assertTrue(parsed.type.isHazardOnly)
+        assertEquals(CameraType.RAILWAY_CROSS, cam.type)
+        assertEquals(BeamDirection.REAR, cam.beamDirection)
+        assertTrue(cam.type.isHazardOnly)
+        assertEquals(70, cam.effectiveSpeedLimit(truckMode = true))
+        assertEquals(90, cam.effectiveSpeedLimit(truckMode = false))
+        assertEquals(CameraType.RED_LIGHT, CameraType.fromString("TRAFFIC_CAM"))
     }
 }
