@@ -512,6 +512,7 @@ class RadarService : Service() {
             return
         }
 
+        val dist = tripDistanceMeters
         val now = System.currentTimeMillis()
         if (progress.needsReroute && !isRerouting && (now - lastRerouteMs) > 15_000L) {
             isRerouting = true
@@ -631,6 +632,7 @@ class RadarService : Service() {
         val region = RadarStateHolder.state.value.detectedRegion
         flushSessionToDb(region, avgSpeed)
 
+        val dist = tripDistanceMeters
         val now = System.currentTimeMillis()
         val startMs = if (sessionStartMs > 0L) sessionStartMs else now
         val durSec = (now - startMs) / 1000L
