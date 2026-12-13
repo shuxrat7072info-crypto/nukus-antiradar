@@ -512,7 +512,6 @@ class RadarService : Service() {
             return
         }
 
-        val dist = tripDistanceMeters
         val now = System.currentTimeMillis()
         if (progress.needsReroute && !isRerouting && (now - lastRerouteMs) > 15_000L) {
             isRerouting = true
