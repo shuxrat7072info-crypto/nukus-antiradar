@@ -152,8 +152,16 @@ class RadarSettings(context: Context) {
         set(value) = prefs.edit().putString(KEY_GEMINI_API_KEY, value.trim()).apply()
 
     var geminiModel: String
-        get() = prefs.getString(KEY_GEMINI_MODEL, "gemini-2.5-flash")?.trim().orEmpty()
-            .ifBlank { "gemini-2.5-flash" }
+        get() {
+            val saved = prefs.getString(KEY_GEMINI_MODEL, "gemini-3.5-flash-lite")?.trim().orEmpty()
+            return when {
+                saved.isBlank() ||
+                    saved == "gemini-2.5-flash" ||
+                    saved == "gemini-2.0-flash" ||
+                    saved == "gemini-1.5-flash" -> "gemini-3.5-flash-lite"
+                else -> saved
+            }
+        }
         set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value.trim()).apply()
 
     companion object {

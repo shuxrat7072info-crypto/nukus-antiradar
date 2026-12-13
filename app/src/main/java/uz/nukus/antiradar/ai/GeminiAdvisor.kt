@@ -77,43 +77,52 @@ object GeminiAdvisor {
     private suspend fun callGemini(apiKey: String, model: String, prompt: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val cleanModel = model.ifBlank { "gemini-2.5-flash" }
-                val endpoint =
-                    "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey"
-                val body = JSONObject().apply {
-                    put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject().put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", prompt))
+                val primary = model.ifBlank { "gemini-3.5-flash-lite" }
+                val candidatesToTry = listOf(primary, "gemini-3.5-flash-lite", "gemini-2.5-flash-lite")
+                    .distinct()
+                var lastErr: Throwable? = null
+                for (cleanModel in candidatesToTry) {
+                    val endpoint =
+                        "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey"
+                    val body = JSONObject().apply {
+                        put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(JSONObject().put("text", prompt))
+                                )
                             )
                         )
-                    )
+                    }
+                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 15000
+                        readTimeout = 25000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    }
+                    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    conn.disconnect()
+                    if (code !in 200..299) {
+                        val errMsg = runCatching {
+                            JSONObject(raw).getJSONObject("error").optString("message")
+                        }.getOrNull()
+                        val ex = IllegalStateException("Gemini HTTP $code: ${errMsg?.ifBlank { raw } ?: raw}")
+                        lastErr = ex
+                        if (code == 404) continue
+                        throw ex
+                    }
+                    val json = JSONObject(raw)
+                    val candidates = json.optJSONArray("candidates") ?: error("Bo'sh AI javobi")
+                    val parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                    return@runCatching parts.getJSONObject(0).optString("text", "").trim()
+                        .ifBlank { error("AI matn qaytarmadi") }
                 }
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 15000
-                    readTimeout = 25000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                }
-                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                conn.disconnect()
-                if (code !in 200..299) {
-                    val errMsg = runCatching {
-                        JSONObject(raw).getJSONObject("error").optString("message")
-                    }.getOrNull()
-                    error("Gemini HTTP $code: ${errMsg?.ifBlank { raw } ?: raw}")
-                }
-                val json = JSONObject(raw)
-                val candidates = json.optJSONArray("candidates") ?: error("Bo'sh AI javobi")
-                val parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-                parts.getJSONObject(0).optString("text", "").trim()
-                    .ifBlank { error("AI matn qaytarmadi") }
+                throw (lastErr ?: IllegalStateException("Gemini model topilmadi"))
             }
         }
 

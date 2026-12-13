@@ -1508,7 +1508,7 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_TEXT
         }
         val modelInput = EditText(this).apply {
-            hint = "Model (masalan: gemini-2.5-flash)"
+            hint = "Model (masalan: gemini-3.5-flash-lite)"
             setText(settings.geminiModel)
         }
         box.addView(info)
