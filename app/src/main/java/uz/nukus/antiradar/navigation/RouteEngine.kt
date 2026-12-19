@@ -432,6 +432,14 @@ object RouteEngine {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 80
     }
 
+    fun inferHighwayFallbackLimit(highwayClass: String): Int? = when (highwayClass) {
+        "motorway" -> 100
+        "trunk" -> 90
+        "primary", "secondary", "tertiary", "residential", "unclassified" -> 60
+        "living_street", "service" -> 20
+        else -> null
+    }
+
     suspend fun fetchRoadSpeedLimit(lat: Double, lon: Double): Int? = withContext(Dispatchers.IO) {
         val cellKey = "${(lat * 800).toInt()}_${(lon * 800).toInt()}"
         synchronized(roadLimitCache) {
@@ -439,9 +447,20 @@ object RouteEngine {
         }
         runCatching {
             val q = "[out:json][timeout:6];way(around:28,$lat,$lon)[\"highway\"];out tags 4;"
-            val url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(q, "UTF-8")
-            val json = JSONObject(httpGet(url))
-            val elems = json.optJSONArray("elements") ?: return@runCatching null
+            val encoded = URLEncoder.encode(q, "UTF-8")
+            val endpoints = listOf(
+                "https://overpass-api.de/api/interpreter?data=$encoded",
+                "https://overpass.kumi.systems/api/interpreter?data=$encoded"
+            )
+            var json: JSONObject? = null
+            for (ep in endpoints) {
+                val res = runCatching { JSONObject(httpGet(ep)) }.getOrNull()
+                if (res != null && res.has("elements")) {
+                    json = res
+                    break
+                }
+            }
+            val elems = json?.optJSONArray("elements") ?: return@runCatching null
             var explicitLimit: Int? = null
             var classFallback: Int? = null
             for (i in 0 until elems.length()) {
@@ -453,13 +472,7 @@ object RouteEngine {
                     break
                 }
                 if (classFallback == null) {
-                    classFallback = when (tags.optString("highway", "")) {
-                        "motorway", "trunk" -> 100
-                        "primary" -> 70
-                        "secondary", "tertiary", "residential", "unclassified" -> 60
-                        "living_street", "service" -> 20
-                        else -> null
-                    }
+                    classFallback = inferHighwayFallbackLimit(tags.optString("highway", ""))
                 }
             }
             val result = explicitLimit ?: classFallback

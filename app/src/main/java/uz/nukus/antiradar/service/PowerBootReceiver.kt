@@ -44,6 +44,7 @@ class PowerBootReceiver : BroadcastReceiver() {
         }
 
         if (action != Intent.ACTION_POWER_CONNECTED && action != Intent.ACTION_BOOT_COMPLETED) return
+        if (action == Intent.ACTION_BOOT_COMPLETED && Build.VERSION.SDK_INT >= 35) return
         if (!settings.autoStartOnPower) return
         startRadarIfPermitted(context)
     }

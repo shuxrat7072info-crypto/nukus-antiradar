@@ -1399,17 +1399,22 @@ class MainActivity : AppCompatActivity() {
                     }
                 )
             )
-            binding.tvRepDetails.text = buildString {
-                append("Hudud: ${rep.topRegion}\n")
-                append("Safarlar: ${rep.tripCount} ta • Vaqt: ${rep.totalDurationMinutes} daqiqa\n")
-                append("Maks tezlik: ${rep.maxSpeedKmh} km/h • O'rtacha: ${rep.avgSpeedKmh} km/h\n")
-                append("Kameralar: ${rep.totalCamerasPassed} ta • Tezlik oshishi: ${rep.totalOverspeeds} marta")
-            }
+            val lang = settings.appLanguage
+            binding.tvRepDetails.text = AppStrings.reportDetailsText(
+                l = lang,
+                region = rep.topRegion,
+                trips = rep.tripCount,
+                mins = rep.totalDurationMinutes,
+                maxSpd = rep.maxSpeedKmh,
+                avgSpd = rep.avgSpeedKmh,
+                cams = rep.totalCamerasPassed,
+                overs = rep.totalOverspeeds
+            )
             binding.tvRepDailyList.text = if (rep.dailyBreakdown.isEmpty()) {
-                "Tanlangan davrda safarlar qayd etilmagan. Radarni yoqib harakatlaning."
+                AppStrings.emptyReportsHint(lang)
             } else {
                 rep.dailyBreakdown.joinToString("\n") { d ->
-                    "• ${d.dayKey}: ${String.format(Locale.US, "%.1f", d.distanceKm)} km | ${d.durationMinutes} daq | max ${d.maxSpeedKmh} | 📷${d.camerasPassed} | 🚨${d.overspeeds}"
+                    "• ${d.dayKey}: ${String.format(Locale.US, "%.1f", d.distanceKm)} km | ${d.durationMinutes} min | max ${d.maxSpeedKmh} | 📷${d.camerasPassed} | 🚨${d.overspeeds}"
                 }
             }
             val title = periodTitle(selectedReportMode)
@@ -1575,6 +1580,11 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 currentSearchQuery = s?.toString()?.trim().orEmpty()
+                if (currentSearchQuery.isNotEmpty() && settingsExpanded) {
+                    settingsExpanded = false
+                    binding.settingsBody.visibility = View.GONE
+                    binding.tvSettingsTitle.text = "${AppStrings.settingsTitle(settings.appLanguage)} ▸"
+                }
                 submitFilteredCameras(repository.cameras.value)
             }
             override fun afterTextChanged(s: Editable?) = Unit
@@ -2165,22 +2175,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCameraDetailsDialog(cam: RadarCamera) {
-        val label = AppStrings.cameraLabel(cam.type, settings.appLanguage)
-        val brgTxt = if (cam.bearing >= 0) "${cam.bearing.toInt()}°" else "Barcha yo'nalish"
+        val lang = settings.appLanguage
+        val label = AppStrings.cameraLabel(cam.type, lang)
+        val brgTxt = if (cam.bearing >= 0) "${cam.bearing.toInt()}°" else "360°"
         AlertDialog.Builder(this)
             .setTitle("${cam.speedLimit} km/h • $label")
             .setMessage(
-                "${cam.name}\nKoordinata: ${String.format(Locale.US, "%.5f, %.5f", cam.lat, cam.lon)}\n" +
-                    "Yo'nalish: $brgTxt • Manba: ${cam.source}"
+                "${cam.name}\n${String.format(Locale.US, "%.5f, %.5f", cam.lat, cam.lon)}\n" +
+                    "$brgTxt • ${cam.source}"
             )
-            .setPositiveButton("🧭 Borish") { _, _ ->
+            .setPositiveButton(AppStrings.navigateBtnLabel(lang)) { _, _ ->
                 startNavigationTo(PlaceResult(cam.name, label, cam.lat, cam.lon))
             }
-            .setNeutralButton("O'chirish") { _, _ ->
+            .setNeutralButton(AppStrings.deleteBtnLabel(lang)) { _, _ ->
                 repository.deleteCamera(cam.id)
-                Toast.makeText(this, "Kamera o'chirildi", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Yopish", null)
+            .setNegativeButton(AppStrings.dialogClose(lang), null)
             .show()
     }
 
@@ -2481,6 +2491,11 @@ class MainActivity : AppCompatActivity() {
                 updateDestFlagOnMap(null, null)
             }
             return
+        }
+
+        if (currentAltRoutes.isNotEmpty() && currentAltRoutes.none { it === route }) {
+            currentAltRoutes = emptyList()
+            selectedAltRouteIdx = 0
         }
 
         binding.cardNavBanner.visibility = View.VISIBLE

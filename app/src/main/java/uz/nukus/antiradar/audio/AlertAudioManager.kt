@@ -39,6 +39,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     private val assetQueue = ArrayDeque<String>()
     private var activePlayer: MediaPlayer? = null
     private var isPlayingAsset = false
+    private var activeIsRadarAlert = false
 
     private val availableAssetClips: Set<String> = runCatching {
         val set = HashSet<String>()
@@ -131,7 +132,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             if (soundMode == SoundMode.BEEP_ONLY) {
                 val beepClip = resolveToneAsset(if (alert.isOverspeed) "beep" else "chime")
                 if (beepClip != null) {
-                    playAssetSequence(listOf(beepClip), useAudioFocus)
+                    playAssetSequence(listOf(beepClip), useAudioFocus, isRadarAlert = true)
                 } else {
                     val (tone, dur) = when (alert.stage) {
                         AlertStage.OVERSPEED -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 360
@@ -148,7 +149,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             if (packLang != null) {
                 val clips = buildRadarAssetQueue(alert, packLang)
                 if (clips.isNotEmpty()) {
-                    playAssetSequence(clips, useAudioFocus)
+                    playAssetSequence(clips, useAudioFocus, isRadarAlert = true)
                     return@post
                 }
             }
@@ -211,16 +212,24 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         appLanguage: AppLanguage,
         voiceLanguage: VoiceLanguage,
         maneuverType: String? = null,
-        modifier: String? = null
+        modifier: String? = null,
+        distanceBucketMeters: Int = 0
     ) {
         if (text.isBlank()) return
         mainHandler.post {
+            if (isPlayingAsset && activeIsRadarAlert) return@post
             val packLang = resolvePackLang(appLanguage, voiceLanguage)
             if (packLang != null && maneuverType != null) {
                 val navClip = resolveNavAssetClip(packLang, maneuverType, modifier.orEmpty())
                 if (navClip != null && navClip in availableAssetClips) {
+                    val seq = if (distanceBucketMeters > 0) {
+                        val distPath = "voice/$packLang/cam_$distanceBucketMeters.mp3"
+                        if (distPath in availableAssetClips) listOf(distPath, navClip) else listOf(navClip)
+                    } else {
+                        listOf(navClip)
+                    }
                     if (useAudioFocus) requestDuckFocus()
-                    playAssetSequence(listOf(navClip), useAudioFocus)
+                    playAssetSequence(seq, useAudioFocus, isRadarAlert = false)
                     return@post
                 }
             }
@@ -313,9 +322,14 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         return "voice/$lang/$name"
     }
 
-    private fun playAssetSequence(paths: List<String>, releaseFocusWhenDone: Boolean) {
+    private fun playAssetSequence(
+        paths: List<String>,
+        releaseFocusWhenDone: Boolean,
+        isRadarAlert: Boolean = false
+    ) {
         if (paths.isEmpty()) return
         stopActiveAssetPlayer()
+        activeIsRadarAlert = isRadarAlert
         assetQueue.clear()
         assetQueue.addAll(paths)
         playNextAssetInQueue(releaseFocusWhenDone)
@@ -325,21 +339,24 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         val next = assetQueue.pollFirst()
         if (next == null) {
             isPlayingAsset = false
+            activeIsRadarAlert = false
             if (releaseFocusWhenDone) scheduleFocusRelease(250L)
             return
         }
         isPlayingAsset = true
+        var createdMp: MediaPlayer? = null
         runCatching {
             val afd = appCtx.assets.openFd(next)
-            val mp = MediaPlayer().apply {
+            val mp = MediaPlayer().also { createdMp = it }.apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                afd.close()
+                afd.use { fd ->
+                    setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                }
                 setOnCompletionListener { finished ->
                     runCatching { finished.release() }
                     if (activePlayer === finished) activePlayer = null
@@ -356,6 +373,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             }
             activePlayer = mp
         }.onFailure {
+            runCatching { createdMp?.release() }
             playNextAssetInQueue(releaseFocusWhenDone)
         }
     }
@@ -367,6 +385,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         }
         activePlayer = null
         isPlayingAsset = false
+        activeIsRadarAlert = false
     }
 
     private fun applyTtsLocale(code: String) {

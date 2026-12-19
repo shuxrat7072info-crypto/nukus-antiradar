@@ -12,6 +12,7 @@ import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.model.BeamDirection
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
+import uz.nukus.antiradar.navigation.RouteEngine
 
 class RadarDetectorTest {
 
@@ -209,5 +210,15 @@ class RadarDetectorTest {
         assertEquals(70, cam.effectiveSpeedLimit(truckMode = true))
         assertEquals(90, cam.effectiveSpeedLimit(truckMode = false))
         assertEquals(CameraType.RED_LIGHT, CameraType.fromString("TRAFFIC_CAM"))
+    }
+
+    @Test
+    fun roadSpeedFallbackMatchesUzbekistanLimits() {
+        assertEquals(60, RouteEngine.inferHighwayFallbackLimit("primary"))
+        assertEquals(60, RouteEngine.inferHighwayFallbackLimit("secondary"))
+        assertEquals(60, RouteEngine.inferHighwayFallbackLimit("residential"))
+        assertEquals(20, RouteEngine.inferHighwayFallbackLimit("living_street"))
+        assertEquals(90, RouteEngine.inferHighwayFallbackLimit("trunk"))
+        assertEquals(100, RouteEngine.inferHighwayFallbackLimit("motorway"))
     }
 }

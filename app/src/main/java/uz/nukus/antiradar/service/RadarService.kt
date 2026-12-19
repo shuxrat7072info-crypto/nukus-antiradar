@@ -210,6 +210,7 @@ class RadarService : Service() {
         locationTracker.start()
     }
 
+    @Synchronized
     private fun handleLocationUpdate(location: Location) {
         val prev = lastLocation
         if (!LocationHelper.isBetterLocation(location, prev)) {
@@ -565,20 +566,18 @@ class RadarService : Service() {
                 useAudioFocus = settings.audioFocusEnabled,
                 appLanguage = settings.appLanguage,
                 voiceLanguage = settings.voiceLanguage,
-                maneuverType = if (tier == 2) step.maneuverType else null,
-                modifier = if (tier == 2) step.modifier else null
+                maneuverType = step.maneuverType,
+                modifier = step.modifier,
+                distanceBucketMeters = if (tier == 1) 200 else 0
             )
         }
     }
 
     private fun quickAddCurrentLocation(camType: CameraType = CameraType.SPEED) {
         val state = RadarStateHolder.state.value
+        val lang = settings.appLanguage
         val bearing = if (state.bearing >= 0f) state.bearing.toDouble() else -1.0
-        val label = when (camType) {
-            CameraType.POLICE_POST -> "${state.detectedRegion} • YPX Post"
-            CameraType.MOBILE_ZONE -> "${state.detectedRegion} • Mobil uchoyoq"
-            else -> "${state.detectedRegion} • Mening kameram (60)"
-        }
+        val label = "${state.detectedRegion} • ${AppStrings.cameraLabel(camType, lang)}"
         repository.addCamera(
             lat = state.latitude,
             lon = state.longitude,
@@ -588,13 +587,12 @@ class RadarService : Service() {
             name = label
         )
         RadarStateHolder.update { it.copy(cameraCount = repository.cameras.value.size) }
-        val toastText = when (camType) {
-            CameraType.POLICE_POST -> "YPX posti qo'shildi"
-            CameraType.MOBILE_ZONE -> "Mobil uchoyoq qo'shildi"
-            else -> "Statsionar kamera qo'shildi (60 km/h)"
-        }
         mainHandler.post {
-            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "${AppStrings.cameraLabel(camType, lang)} — ${AppStrings.toastCameraAdded(lang)}",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -602,11 +600,12 @@ class RadarService : Service() {
         val next = if (settings.soundMode == SoundMode.MUTE) SoundMode.VOICE_AND_BEEP else SoundMode.MUTE
         settings.soundMode = next
         RadarStateHolder.update { it.copy(soundMode = next) }
+        val lang = settings.appLanguage
         mainHandler.post {
             overlayController.update(RadarStateHolder.state.value)
             Toast.makeText(
                 this,
-                if (next == SoundMode.MUTE) "Ovoz vaqtincha o'chirildi" else "Ovozli ogohlantirish yoqildi",
+                AppStrings.toastSoundState(lang, next == SoundMode.MUTE),
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -615,12 +614,18 @@ class RadarService : Service() {
     private fun toggleVehicleProfileFromOverlay() {
         val nextTruck = !settings.truckMode
         settings.truckMode = nextTruck
-        RadarStateHolder.update { it.copy(isTruckMode = nextTruck) }
+        RadarStateHolder.update {
+            it.copy(
+                isTruckMode = nextTruck,
+                roadSpeedLimit = effectiveRoadLimit()
+            )
+        }
+        val lang = settings.appLanguage
         mainHandler.post {
             overlayController.update(RadarStateHolder.state.value)
             Toast.makeText(
                 this,
-                if (nextTruck) "Profil: Yuk avtomobili (max 70)" else "Profil: Yengil avtomobil",
+                AppStrings.vehicleProfileSetting(lang, nextTruck),
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -728,14 +733,15 @@ class RadarService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val lang = settings.appLanguage
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(contentText)
             .setContentIntent(openPending)
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_input_add, "+ Kamera", addPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "To'xtatish", stopPending)
+            .addAction(android.R.drawable.ic_input_add, AppStrings.btnMapQuickAddLabel(lang), addPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, AppStrings.notifStopAction(lang), stopPending)
             .build()
     }
 

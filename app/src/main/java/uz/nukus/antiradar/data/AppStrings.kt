@@ -809,4 +809,62 @@ object AppStrings {
         AppLanguage.RU -> "Восстановить встроенную базу камер Узбекистана?"
         AppLanguage.EN -> "Restore the built-in Uzbekistan camera database?"
     }
+
+    fun notifStopAction(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "To'xtatish"
+        AppLanguage.KAA -> "Toqtatıw"
+        AppLanguage.RU -> "Стоп"
+        AppLanguage.EN -> "Stop"
+    }
+
+    fun toastCameraAdded(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Kamera saqlandi!"
+        AppLanguage.KAA -> "Kamera saqlandı!"
+        AppLanguage.RU -> "Камера сохранена!"
+        AppLanguage.EN -> "Camera saved!"
+    }
+
+    fun toastSoundState(l: AppLanguage, muted: Boolean) = when (l) {
+        AppLanguage.UZ -> if (muted) "Ovoz o'chirildi" else "Ovoz yoqildi"
+        AppLanguage.KAA -> if (muted) "Dawıs óshirildi" else "Dawıs qosıldı"
+        AppLanguage.RU -> if (muted) "Звук выключен" else "Звук включён"
+        AppLanguage.EN -> if (muted) "Sound muted" else "Sound enabled"
+    }
+
+    fun emptyReportsHint(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "Tanlangan davrda safarlar qayd etilmagan. Radarni yoqib harakatlaning."
+        AppLanguage.KAA -> "Tańlanǵan dáwirde saparlar jazılmaǵan. Radardı qosıp háreketleniń."
+        AppLanguage.RU -> "За выбранный период поездок нет. Включите радар в дороге."
+        AppLanguage.EN -> "No trips recorded for this period. Start Radar while driving."
+    }
+
+    fun reportDetailsText(
+        l: AppLanguage,
+        region: String,
+        trips: Int,
+        mins: Int,
+        maxSpd: Int,
+        avgSpd: Int,
+        cams: Int,
+        overs: Int
+    ) = when (l) {
+        AppLanguage.RU -> "Регион: $region\nПоездки: $trips • Время: $mins мин\nМакс: $maxSpd км/ч • Сред: $avgSpd км/ч\nКамер: $cams • Превышений: $overs"
+        AppLanguage.EN -> "Region: $region\nTrips: $trips • Time: $mins min\nMax: $maxSpd km/h • Avg: $avgSpd km/h\nCameras: $cams • Overspeeds: $overs"
+        AppLanguage.KAA -> "Aymaq: $region\nSaparlar: $trips • Waqıt: $mins min\nMaks: $maxSpd km/h • Ort: $avgSpd km/h\nKamera: $cams • Asıw: $overs"
+        AppLanguage.UZ -> "Hudud: $region\nSafarlar: $trips ta • Vaqt: $mins daqiqa\nMaks tezlik: $maxSpd km/h • O'rtacha: $avgSpd km/h\nKameralar: $cams ta • Tezlik oshishi: $overs marta"
+    }
+
+    fun navigateBtnLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "🧭 Borish"
+        AppLanguage.KAA -> "🧭 Barıw"
+        AppLanguage.RU -> "🧭 Маршрут"
+        AppLanguage.EN -> "🧭 Navigate"
+    }
+
+    fun deleteBtnLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "O'chirish"
+        AppLanguage.KAA -> "Óshiriw"
+        AppLanguage.RU -> "Удалить"
+        AppLanguage.EN -> "Delete"
+    }
 }
