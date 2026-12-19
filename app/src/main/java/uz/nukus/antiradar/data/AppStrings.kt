@@ -641,10 +641,10 @@ object AppStrings {
     }
 
     fun chartTitleLabel(l: AppLanguage) = when (l) {
-        AppLanguage.UZ -> "Hisobot grafigi (.PNG)"
-        AppLanguage.KAA -> "Esabat grafigi (.PNG)"
-        AppLanguage.RU -> "График отчёта (.PNG)"
-        AppLanguage.EN -> "Report Chart (.PNG)"
+        AppLanguage.UZ -> "Marshrut xaritasi (.PNG)"
+        AppLanguage.KAA -> "Jol kartası (.PNG)"
+        AppLanguage.RU -> "Карта маршрута (.PNG)"
+        AppLanguage.EN -> "Route Map (.PNG)"
     }
 
     fun savePngLabel(l: AppLanguage) = when (l) {

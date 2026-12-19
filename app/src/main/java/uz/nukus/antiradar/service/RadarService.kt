@@ -88,6 +88,9 @@ class RadarService : Service() {
     private var lastRoadLimitCheckMs = 0L
     private var lastRoadLimitLat = 0.0
     private var lastRoadLimitLon = 0.0
+    private var lastTrackLat = 0.0
+    private var lastTrackLon = 0.0
+    private var lastTrackLogMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -302,6 +305,16 @@ class RadarService : Service() {
         )
 
         val nowMs = System.currentTimeMillis()
+        if (!isNetworkOnly && location.accuracy <= 28f && (speedKmh >= 4 || lastTrackLogMs == 0L)) {
+            val trackDist = if (lastTrackLogMs == 0L) Double.MAX_VALUE
+            else GeoUtils.distanceMeters(lastTrackLat, lastTrackLon, location.latitude, location.longitude)
+            if (lastTrackLogMs == 0L || trackDist >= 30.0 || (speedKmh >= 8 && nowMs - lastTrackLogMs >= 10_000L)) {
+                lastTrackLat = location.latitude
+                lastTrackLon = location.longitude
+                lastTrackLogMs = nowMs
+                reportRepo.logTrackPoint(location.latitude, location.longitude, speedKmh, nowMs)
+            }
+        }
         if (alert != null) {
             if (speedKmh >= 5) {
                 val isNewCamPass = alert.camera.id != lastLoggedCamId || (nowMs - lastLoggedCamMs) > 45_000L
@@ -665,14 +678,22 @@ class RadarService : Service() {
                 dailyBreakdown = emptyList(),
                 overspeedCameraNames = emptyList()
             )
+            val fbLat = lastTrackLat.takeIf { it != 0.0 } ?: 42.4619
+            val fbLon = lastTrackLon.takeIf { it != 0.0 } ?: 59.6166
             val appCtx = applicationContext
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                val trackPoints = reportRepo.getTrackPoints(startMs, now)
+                val radarEvents = reportRepo.getRadarEvents(startMs, now)
                 val pngRes = runCatching {
                     ReportImageGenerator.writeReportPngToCache(
                         appCtx,
                         snapSummary,
                         AppStrings.periodDailyLabel(appLang),
-                        appLang
+                        appLang,
+                        trackPoints = trackPoints,
+                        radarEvents = radarEvents,
+                        fallbackLat = fbLat,
+                        fallbackLon = fbLon
                     )
                 }
                 val pngFile = pngRes.getOrNull()
@@ -692,6 +713,9 @@ class RadarService : Service() {
         lastOdometerLoc = null
         lastStableSpeedKmh = 0
         consecutiveSpikeCount = 0
+        lastTrackLogMs = 0L
+        lastTrackLat = 0.0
+        lastTrackLon = 0.0
 
         locationTracker.stop()
         overlayController.hide()

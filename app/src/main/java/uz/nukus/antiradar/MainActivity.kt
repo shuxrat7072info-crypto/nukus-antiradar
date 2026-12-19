@@ -66,6 +66,7 @@ import org.maplibre.android.offline.OfflineRegionError
 import org.maplibre.android.offline.OfflineRegionStatus
 import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
@@ -693,14 +694,37 @@ class MainActivity : AppCompatActivity() {
         var foundHouseLayer = false
         for (layer in style.layers) {
             val idLow = layer.id.lowercase(Locale.US)
+            if (isNight && layer is BackgroundLayer) {
+                layer.setProperties(PropertyFactory.backgroundColor(Color.parseColor("#0B1018")))
+                continue
+            }
             if (layer is FillLayer && idLow.contains("building")) {
                 // Keep 2D building footprints visible at all close zoom levels (liberty cuts off at 14)
                 layer.maxZoom = 24.0f
                 layer.setProperties(
-                    PropertyFactory.fillColor(if (isNight) Color.parseColor("#2A3241") else Color.parseColor("#E3DDD5")),
-                    PropertyFactory.fillOutlineColor(if (isNight) Color.parseColor("#3B4659") else Color.parseColor("#B8AFA4"))
+                    PropertyFactory.fillColor(if (isNight) Color.parseColor("#1D2636") else Color.parseColor("#E3DDD5")),
+                    PropertyFactory.fillOutlineColor(if (isNight) Color.parseColor("#2B384E") else Color.parseColor("#B8AFA4"))
                 )
                 continue
+            }
+            if (isNight && layer is LineLayer && layer.id !in customIds) {
+                val isCasing = idLow.contains("casing")
+                val nightRoadColor = when {
+                    idLow.contains("motorway") ->
+                        if (isCasing) "#7C2D12" else "#F59E0B"
+                    idLow.contains("trunk") ->
+                        if (isCasing) "#78350F" else "#FBBF24"
+                    idLow.contains("major") || idLow.contains("primary") || idLow.contains("secondary") || idLow.contains("tertiary") ->
+                        if (isCasing) "#1E293B" else "#6489BA"
+                    idLow.contains("minor") || idLow.contains("residential") || idLow.contains("service") ->
+                        if (isCasing) "#162030" else "#3F5373"
+                    idLow.contains("path") -> "#2B394F"
+                    else -> null
+                }
+                if (nightRoadColor != null) {
+                    layer.setProperties(PropertyFactory.lineColor(Color.parseColor(nightRoadColor)))
+                    continue
+                }
             }
 
             val sl = layer as? SymbolLayer ?: continue
@@ -1164,12 +1188,7 @@ class MainActivity : AppCompatActivity() {
             val title = periodTitle(selectedReportMode)
             lifecycleScope.launch {
                 val file = withContext(Dispatchers.IO) {
-                    ReportImageGenerator.writeReportPngToCache(
-                        this@MainActivity,
-                        rep,
-                        title,
-                        settings.appLanguage
-                    )
+                    writeReportPng(rep, title)
                 }
                 latestReportPngFile = file
                 val saveRes = withContext(Dispatchers.IO) {
@@ -1196,12 +1215,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnSendTelegram.isEnabled = false
             lifecycleScope.launch {
                 val pngFile = withContext(Dispatchers.IO) {
-                    ReportImageGenerator.writeReportPngToCache(
-                        this@MainActivity,
-                        report,
-                        title,
-                        settings.appLanguage
-                    )
+                    writeReportPng(report, title)
                 }
                 latestReportPngFile = pngFile
                 val html = TelegramReporter.formatPeriodReport(
@@ -1353,6 +1367,23 @@ class MainActivity : AppCompatActivity() {
         return reportRepo.getPeriodReport(startMs, endMs) to rangeLabel
     }
 
+    private fun writeReportPng(rep: PeriodReportSummary, title: String): java.io.File {
+        val tracks = reportRepo.getTrackPoints(rep.fromMs, rep.toMs)
+        val events = reportRepo.getRadarEvents(rep.fromMs, rep.toMs)
+        val fbLat = lastUserLat.takeIf { it != 0.0 } ?: 42.4619
+        val fbLon = lastUserLon.takeIf { it != 0.0 } ?: 59.6166
+        return ReportImageGenerator.writeReportPngToCache(
+            context = this,
+            report = rep,
+            periodTitle = title,
+            lang = settings.appLanguage,
+            trackPoints = tracks,
+            radarEvents = events,
+            fallbackLat = fbLat,
+            fallbackLon = fbLon
+        )
+    }
+
     private fun periodTitle(mode: ReportPeriodMode): String {
         val l = settings.appLanguage
         return when (mode) {
@@ -1419,12 +1450,7 @@ class MainActivity : AppCompatActivity() {
             }
             val title = periodTitle(selectedReportMode)
             val pngFile = withContext(Dispatchers.IO) {
-                ReportImageGenerator.writeReportPngToCache(
-                    this@MainActivity,
-                    rep,
-                    title,
-                    settings.appLanguage
-                )
+                writeReportPng(rep, title)
             }
             latestReportPngFile = pngFile
             val chartBmp = withContext(Dispatchers.Default) {

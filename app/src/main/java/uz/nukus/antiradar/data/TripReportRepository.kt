@@ -19,6 +19,22 @@ data class DailyBreakdown(
     val overspeeds: Int
 )
 
+data class TrackPoint(
+    val timestampMs: Long,
+    val lat: Double,
+    val lon: Double,
+    val speedKmh: Int
+)
+
+data class LoggedRadarEvent(
+    val lat: Double,
+    val lon: Double,
+    val speedLimit: Int,
+    val driverSpeedKmh: Int,
+    val isOverspeed: Boolean,
+    val cameraName: String
+)
+
 data class PeriodReportSummary(
     val fromMs: Long,
     val toMs: Long,
@@ -78,9 +94,29 @@ class TripReportRepository private constructor(context: Context) :
         )
         db.execSQL("CREATE INDEX idx_trips_started ON trip_sessions(started_at)")
         db.execSQL("CREATE INDEX idx_events_ts ON radar_events(timestamp_ms)")
+        createTrackPointsTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createTrackPointsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS trip_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp_ms INTEGER NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                speed_kmh INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_points_ts ON trip_points(timestamp_ms)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createTrackPointsTable(db)
+        }
+    }
 
     @Synchronized
     fun startSession(regionName: String, nowMs: Long = System.currentTimeMillis()): Long {
@@ -293,14 +329,80 @@ class TripReportRepository private constructor(context: Context) :
     }
 
     @Synchronized
+    fun logTrackPoint(lat: Double, lon: Double, speedKmh: Int, nowMs: Long = System.currentTimeMillis()) {
+        val cv = ContentValues().apply {
+            put("timestamp_ms", nowMs)
+            put("lat", lat)
+            put("lon", lon)
+            put("speed_kmh", speedKmh)
+        }
+        writableDatabase.insert("trip_points", null, cv)
+    }
+
+    @Synchronized
+    fun getTrackPoints(fromMs: Long, toMs: Long, maxPoints: Int = 600): List<TrackPoint> {
+        val all = ArrayList<TrackPoint>()
+        readableDatabase.rawQuery(
+            """
+            SELECT timestamp_ms, lat, lon, speed_kmh
+            FROM trip_points
+            WHERE timestamp_ms BETWEEN ? AND ?
+            ORDER BY timestamp_ms ASC, id ASC
+            """.trimIndent(),
+            arrayOf(fromMs.toString(), toMs.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                all.add(TrackPoint(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getInt(3)))
+            }
+        }
+        if (all.size <= maxPoints) return all
+        val sampled = ArrayList<TrackPoint>(maxPoints)
+        val step = (all.size - 1).toDouble() / (maxPoints - 1).toDouble()
+        for (i in 0 until maxPoints) {
+            sampled.add(all[(i * step).toInt().coerceIn(0, all.lastIndex)])
+        }
+        return sampled
+    }
+
+    @Synchronized
+    fun getRadarEvents(fromMs: Long, toMs: Long, limit: Int = 120): List<LoggedRadarEvent> {
+        val list = ArrayList<LoggedRadarEvent>()
+        readableDatabase.rawQuery(
+            """
+            SELECT lat, lon, speed_limit, driver_speed_kmh, is_overspeed, camera_name
+            FROM radar_events
+            WHERE timestamp_ms BETWEEN ? AND ?
+            ORDER BY timestamp_ms DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(fromMs.toString(), toMs.toString(), limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    LoggedRadarEvent(
+                        lat = c.getDouble(0),
+                        lon = c.getDouble(1),
+                        speedLimit = c.getInt(2),
+                        driverSpeedKmh = c.getInt(3),
+                        isOverspeed = c.getInt(4) != 0,
+                        cameraName = c.getString(5)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    @Synchronized
     fun clearAll() {
+        writableDatabase.delete("trip_points", null, null)
         writableDatabase.delete("radar_events", null, null)
         writableDatabase.delete("trip_sessions", null, null)
     }
 
     companion object {
         private const val DB_NAME = "uz_antiradar_stats.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         @Volatile
         private var instance: TripReportRepository? = null
