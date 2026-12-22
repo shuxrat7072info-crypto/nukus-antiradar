@@ -12,3 +12,8 @@
 *.aab
 apk/
 
+
+# Signing keys
+*.p12
+*.jks
+*.keystore
