@@ -213,6 +213,22 @@ class RadarDetectorTest {
     }
 
     @Test
+    fun slowingDownDoesNotRepeatTheSameCameraAlert() {
+        val detector = RadarDetector()
+        val cam = RadarCamera("c1", 42.4700, 59.6166, 70, -1.0, CameraType.SPEED, "Test", "user")
+        // About 800 m before the camera; the range is 950 m at 75 km/h and 550 m at 65 km/h
+        fun at(speed: Int, t: Long) = detector.evaluate(
+            lat = 42.4628, lon = 59.6166, speedKmh = speed, carBearing = 0f, hasBearing = true,
+            cameras = listOf(cam), baseAlertDistanceMeters = 550, highwayModeAuto = true,
+            toleranceKmh = 20, nowMs = t
+        )
+        assertNotNull(at(75, 100_000L))
+        for (i in 1..60) at(65, 100_000L + i * 1000L)
+        assertEquals(false, at(75, 161_000L)!!.shouldTriggerSound)
+        assertEquals(1, detector.totalAlertedCameras)
+    }
+
+    @Test
     fun distanceToSegmentIgnoresVertexSpacing() {
         // Middle of a ~1.1 km straight segment: on the road, though both ends are >500 m away
         assertEquals(0.0, GeoUtils.distanceToSegmentMeters(42.465, 59.6, 42.46, 59.6, 42.47, 59.6), 1.0)

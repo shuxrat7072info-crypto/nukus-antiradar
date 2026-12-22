@@ -1,5 +1,6 @@
 package uz.nukus.antiradar.engine
 
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +54,6 @@ object RadarStateHolder {
     val state: StateFlow<RadarUiState> = _state.asStateFlow()
 
     fun update(transform: (RadarUiState) -> RadarUiState) {
-        _state.value = transform(_state.value)
+        _state.update(transform)
     }
 }

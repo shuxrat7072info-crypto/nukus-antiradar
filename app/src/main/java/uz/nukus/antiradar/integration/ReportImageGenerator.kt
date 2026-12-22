@@ -628,7 +628,9 @@ object ReportImageGenerator {
         fallbackLon: Double = 59.6166
     ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "uz_antiradar_hisobot.png")
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.filter { now - it.lastModified() > 600_000L }?.forEach { it.delete() }
+        val file = File(dir, "uz_antiradar_hisobot_${System.nanoTime()}.png")
         val bmp = generatePngBitmap(
             report = report,
             periodTitle = periodTitle,
@@ -638,8 +640,10 @@ object ReportImageGenerator {
             fallbackLat = fallbackLat,
             fallbackLon = fallbackLon
         )
-        FileOutputStream(file).use { out ->
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        runCatching {
+            FileOutputStream(file).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
         }
         bmp.recycle()
         return file

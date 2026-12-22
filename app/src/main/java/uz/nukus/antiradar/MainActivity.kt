@@ -445,6 +445,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnAddCameraHere.setOnClickListener {
             val state = RadarStateHolder.state.value
+            if (!state.hasGpsFix) {
+                Toast.makeText(this, AppStrings.toastNoGps(settings.appLanguage), Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             val bearing = if (state.bearing >= 0f) state.bearing.toDouble() else -1.0
             showAddCameraDialog(state.latitude, state.longitude, bearing)
         }
@@ -1232,7 +1236,7 @@ class MainActivity : AppCompatActivity() {
                     pngFile,
                     html
                 )
-                if (res.isSuccess && html.length > 1000) {
+                if (res.isSuccess && html.length > 1024) {
                     TelegramReporter.sendMessage(
                         settings.telegramBotToken,
                         settings.telegramChatId,
@@ -2871,7 +2875,7 @@ class MainActivity : AppCompatActivity() {
             searchBtn.isEnabled = false
             searchBtn.text = "..."
             searchJob = lifecycleScope.launch {
-                val res = RouteEngine.searchPlaces(q, refLat, refLon)
+                val res = RouteEngine.searchPlaces(q, refLat, refLon, useNominatim = showEmptyToast)
                 searchBtn.isEnabled = true
                 searchBtn.text = "Qidirish"
                 res.onSuccess { list ->

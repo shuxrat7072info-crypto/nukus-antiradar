@@ -12,7 +12,7 @@ class RadarDetector {
 
     private data class CameraTrack(
         var stage: TrackedStage = TrackedStage.NONE,
-        var lastAlertMs: Long = 0L
+        var lastSeenMs: Long = 0L
     )
 
     private data class RearCamTrack(
@@ -38,6 +38,7 @@ class RadarDetector {
     var totalAlertedCameras: Int = 0
         private set
 
+    @Synchronized
     fun evaluate(
         lat: Double,
         lon: Double,
@@ -53,6 +54,8 @@ class RadarDetector {
         nowMs: Long = System.currentTimeMillis()
     ): RadarAlert? {
         if (speedKmh < MIN_ALERT_SPEED_KMH) {
+            // Standing in traffic does not make a camera new again
+            tracks.values.forEach { it.lastSeenMs = nowMs }
             activeAvgZone?.let {
                 if ((nowMs - it.lastTimeMs) > 120_000L) {
                     activeAvgZone = null
@@ -67,6 +70,8 @@ class RadarDetector {
         } else {
             baseAlertDistanceMeters
         }
+        // The range shrinks when the car slows down; keep tracks for the largest possible range
+        val keepRange = maxOf(baseAlertDistanceMeters, HIGHWAY_ALERT_DISTANCE_M) + 140.0
         val degreeMargin = (effectiveRange / 111000.0) + 0.005
 
         var bestCamera: RadarCamera? = null
@@ -81,8 +86,8 @@ class RadarDetector {
             val dist = GeoUtils.distanceMeters(lat, lon, camera.lat, camera.lon)
             if (dist > effectiveRange) {
                 val track = tracks[camera.id]
-                if (track != null && dist > effectiveRange + 140.0) {
-                    tracks.remove(camera.id)
+                if (track != null) {
+                    if (dist > keepRange) tracks.remove(camera.id) else track.lastSeenMs = nowMs
                 }
                 continue
             }
@@ -187,19 +192,19 @@ class RadarDetector {
         val isNear = !bestIsRearPostPass && distInt <= NEAR_THRESHOLD_METERS
 
         val track = tracks.getOrPut(target.id) { CameraTrack() }
-        if ((nowMs - track.lastAlertMs) > CAMERA_COOLDOWN_MS) {
+        if ((nowMs - track.lastSeenMs) > CAMERA_COOLDOWN_MS) {
             track.stage = TrackedStage.NONE
         }
+
+        track.lastSeenMs = nowMs
 
         var shouldSound = false
         if (track.stage == TrackedStage.NONE) {
             track.stage = if (isNear) TrackedStage.NEAR else TrackedStage.FAR
-            track.lastAlertMs = nowMs
             shouldSound = true
             totalAlertedCameras++
         } else if (track.stage == TrackedStage.FAR && isNear) {
             track.stage = TrackedStage.NEAR
-            track.lastAlertMs = nowMs
             shouldSound = true
         }
 
@@ -288,6 +293,7 @@ class RadarDetector {
         )
     }
 
+    @Synchronized
     fun resetCooldowns() {
         tracks.clear()
         lastOverspeedBeepMs = 0L

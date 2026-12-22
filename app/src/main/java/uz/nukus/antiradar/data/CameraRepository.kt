@@ -1,5 +1,6 @@
 package uz.nukus.antiradar.data
 
+import android.util.AtomicFile
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,9 +38,13 @@ class CameraRepository private constructor(private val context: Context) {
 
     @Synchronized
     fun loadCameras() {
-        val list = if (dbFile.exists()) {
-            runCatching { parseJsonArray(dbFile.readText(Charsets.UTF_8)) }
-                .getOrElse { loadFromAssets() }
+        val list = if (dbFile.exists() || File(dbFile.path + ".bak").exists()) {
+            runCatching { parseJsonArray(String(AtomicFile(dbFile).readFully(), Charsets.UTF_8)) }
+                .getOrElse {
+                    // Keep the damaged file so user cameras can still be recovered from it
+                    runCatching { dbFile.copyTo(File(dbFile.path + ".corrupt"), overwrite = true) }
+                    loadFromAssets()
+                }
         } else {
             val assetsList = loadFromAssets()
             val savedUserCams = ArrayList<RadarCamera>()
@@ -83,8 +88,22 @@ class CameraRepository private constructor(private val context: Context) {
     private fun saveToDisk(list: List<RadarCamera>) {
         val arr = JSONArray()
         list.forEach { arr.put(it.toJson()) }
-        dbFile.writeText(arr.toString(), Charsets.UTF_8)
+        val atomic = AtomicFile(dbFile)
+        runCatching {
+            val out = atomic.startWrite()
+            try {
+                out.write(arr.toString().toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(out)
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                throw e
+            }
+        }
     }
+
+    /** Always writes the newest list, so two quick edits cannot be saved in the wrong order. */
+    @Synchronized
+    private fun saveLatest() = saveToDisk(_cameras.value)
 
     @Synchronized
     fun addCamera(
@@ -96,6 +115,7 @@ class CameraRepository private constructor(private val context: Context) {
         name: String,
         beamDirection: BeamDirection = BeamDirection.FRONT
     ): RadarCamera {
+        if (_cameras.value.isEmpty()) loadCameras()
         val newCamera = RadarCamera(
             id = "user_${System.currentTimeMillis()}",
             lat = lat,
@@ -109,15 +129,16 @@ class CameraRepository private constructor(private val context: Context) {
         )
         val updated = listOf(newCamera) + _cameras.value
         _cameras.value = updated
-        ioScope.launch { saveToDisk(updated) }
+        ioScope.launch { saveLatest() }
         return newCamera
     }
 
     @Synchronized
     fun deleteCamera(id: String) {
+        if (_cameras.value.isEmpty()) loadCameras()
         val updated = _cameras.value.filterNot { it.id == id }
         _cameras.value = updated
-        ioScope.launch { saveToDisk(updated) }
+        ioScope.launch { saveLatest() }
     }
 
     fun resetToDefault() {

@@ -63,6 +63,9 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         return null
     }
 
+    @Volatile
+    private var released = false
+
     private val toneGenerator = runCatching {
         ToneGenerator(AudioManager.STREAM_ALARM, 95)
     }.getOrNull()
@@ -189,6 +192,16 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         if (soundMode != SoundMode.VOICE_AND_BEEP) return
         if (muteDuringCall && isInPhoneCall()) return
         mainHandler.post {
+            if (released) return@post
+            if (isPlayingAsset && activeIsRadarAlert) {
+                mainHandler.postDelayed({
+                    playSafetyReminder(
+                        clipName, fallbackTextUz, fallbackTextRu, soundMode,
+                        useAudioFocus, appLanguage, voiceLanguage, muteDuringCall
+                    )
+                }, 6_000L)
+                return@post
+            }
             val packLang = resolvePackLang(appLanguage, voiceLanguage)
             val path = if (packLang != null) "voice/$packLang/$clipName.mp3" else ""
             if (path in availableAssetClips) {
@@ -213,9 +226,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         voiceLanguage: VoiceLanguage,
         maneuverType: String? = null,
         modifier: String? = null,
-        distanceBucketMeters: Int = 0
+        distanceBucketMeters: Int = 0,
+        muteDuringCall: Boolean = true
     ) {
         if (text.isBlank()) return
+        if (muteDuringCall && isInPhoneCall()) return
         mainHandler.post {
             if (isPlayingAsset && activeIsRadarAlert) return@post
             val packLang = resolvePackLang(appLanguage, voiceLanguage)
@@ -513,6 +528,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun release() {
+        released = true
         mainHandler.removeCallbacks(releaseFocusRunnable)
         mainHandler.post {
             stopActiveAssetPlayer()

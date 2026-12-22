@@ -78,7 +78,9 @@ object TelegramReporter {
                 }
                 writeField("chat_id", cid)
                 writeField("parse_mode", "HTML")
-                writeField("caption", captionHtml.take(1020))
+                // Cutting HTML in the middle breaks tags; long reports are sent separately as a message
+                val caption = if (captionHtml.length <= 1024) captionHtml else captionHtml.substringBefore('\n')
+                writeField("caption", caption)
 
                 out.writeBytes("--$boundary\r\n")
                 out.writeBytes("Content-Disposition: form-data; name=\"photo\"; filename=\"${pngFile.name}\"\r\n")

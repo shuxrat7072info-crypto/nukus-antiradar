@@ -1,5 +1,6 @@
 package uz.nukus.antiradar.navigation
 
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,7 +81,7 @@ object ActiveRouteHolder {
     val state: StateFlow<ActiveNavState> = _state.asStateFlow()
 
     fun update(transform: (ActiveNavState) -> ActiveNavState) {
-        _state.value = transform(_state.value)
+        _state.update(transform)
     }
 
     fun clear() {
@@ -132,7 +133,12 @@ object RouteEngine {
         LocalGazetteerEntry("Andijon", "Andijon viloyati", "andijon andijan андижан", 40.7821, 72.3442)
     )
 
-    suspend fun searchPlaces(query: String, biasLat: Double, biasLon: Double): Result<List<PlaceResult>> =
+    suspend fun searchPlaces(
+        query: String,
+        biasLat: Double,
+        biasLon: Double,
+        useNominatim: Boolean = true
+    ): Result<List<PlaceResult>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val trimmed = query.trim()
@@ -159,7 +165,7 @@ object RouteEngine {
                     runCatching { searchPhoton(v, biasLat, biasLon) }.getOrNull()?.let {
                         collected.addAll(it)
                     }
-                    if (collected.size < 8) {
+                    if (useNominatim && collected.size < 8) {
                         runCatching { searchNominatim(v, biasLat, biasLon) }.getOrNull()?.let {
                             collected.addAll(it)
                         }
@@ -463,8 +469,10 @@ object RouteEngine {
             val elems = json?.optJSONArray("elements") ?: return@runCatching null
             var explicitLimit: Int? = null
             var classFallback: Int? = null
-            for (i in 0 until elems.length()) {
-                val tags = elems.getJSONObject(i).optJSONObject("tags") ?: continue
+            val ways = (0 until elems.length())
+                .mapNotNull { elems.getJSONObject(it).optJSONObject("tags") }
+                .sortedBy { if (it.optString("highway") in listOf("service", "living_street")) 1 else 0 }
+            for (tags in ways) {
                 val maxStr = tags.optString("maxspeed", "").trim()
                 val parsed = maxStr.takeWhile { it.isDigit() }.toIntOrNull()
                 if (parsed != null && parsed in 10..130) {

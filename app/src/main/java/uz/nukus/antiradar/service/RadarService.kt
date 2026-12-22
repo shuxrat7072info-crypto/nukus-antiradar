@@ -1,5 +1,6 @@
 package uz.nukus.antiradar.service
 
+import android.os.SystemClock
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -61,6 +62,7 @@ class RadarService : Service() {
     private var lastLocation: Location? = null
     private var lastOdometerLoc: Location? = null
     private var lastStableSpeedKmh = 0
+    private var lastGoodFixMs = 0L
     private var consecutiveSpikeCount = 0
     private var tripDistanceMeters = 0.0
     private var maxSpeedKmh = 0
@@ -90,6 +92,8 @@ class RadarService : Service() {
     private var lastRoadLimitCheckMs = 0L
     private var lastRoadLimitLat = 0.0
     private var lastRoadLimitLon = 0.0
+    private var roadLimitFoundLat = 0.0
+    private var roadLimitFoundLon = 0.0
     private var lastTrackLat = 0.0
     private var lastTrackLon = 0.0
     private var lastTrackLogMs = 0L
@@ -190,8 +194,21 @@ class RadarService : Service() {
                 RadarStateHolder.update { it.copy(isOverlayActive = false) }
             }
             else -> {
-                startForeground(NOTIFICATION_ID, buildNotification(AppStrings.notifActive(settings.appLanguage)))
-                startLocationUpdates()
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                // Android 14+ throws when a location service starts in background without permission
+                val started = runCatching {
+                    startForeground(NOTIFICATION_ID, buildNotification(AppStrings.notifActive(settings.appLanguage)))
+                }.isSuccess
+                if (!started) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                locationTracker.start()
                 if (currentSessionId <= 0L) {
                     sessionStartMs = System.currentTimeMillis()
                     currentSessionId = reportRepo.startSession(
@@ -216,28 +233,21 @@ class RadarService : Service() {
         return START_STICKY
     }
 
-    private fun startLocationUpdates() {
-        val hasFine = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine) {
-            stopRadar()
-            return
-        }
-
-        locationTracker.start()
-    }
-
     @Synchronized
     private fun handleLocationUpdate(location: Location) {
         val prev = lastLocation
         if (!LocationHelper.isBetterLocation(location, prev)) {
             return
         }
-        lastLocation = location
-
         val isNetworkOnly = location.provider == LocationManager.NETWORK_PROVIDER || location.accuracy > 45f
+        val elapsedMs = SystemClock.elapsedRealtime()
+        if (!isNetworkOnly) {
+            lastGoodFixMs = elapsedMs
+        } else if (lastStableSpeedKmh >= 5 && elapsedMs - lastGoodFixMs < 8_000L) {
+            // Short weak-signal spell while driving: do not drop the speed to 0 and hide the alert
+            return
+        }
+        lastLocation = location
         val prevOdo = lastOdometerLoc
 
         var rawSpeedMs = 0f
@@ -514,7 +524,14 @@ class RadarService : Service() {
         lastRoadLimitLon = lon
         serviceScope.launch {
             val lim = RouteEngine.fetchRoadSpeedLimit(lat, lon)
-            if (lim != null && lim != currentRoadSpeedLimit) {
+            if (lim != null) {
+                roadLimitFoundLat = lat
+                roadLimitFoundLon = lon
+            }
+            // Unknown road: forget the old limit once we are well away from where it was read
+            val expired = lim == null &&
+                GeoUtils.distanceMeters(roadLimitFoundLat, roadLimitFoundLon, lat, lon) > 400.0
+            if ((lim != null || expired) && lim != currentRoadSpeedLimit) {
                 currentRoadSpeedLimit = lim
                 val effective = effectiveRoadLimit()
                 RadarStateHolder.update { it.copy(roadSpeedLimit = effective) }
@@ -528,7 +545,7 @@ class RadarService : Service() {
         val route = currentNav.route ?: return
 
         val progress = RouteEngine.evaluateProgress(route, currentNav.currentStepIndex, lat, lon)
-        ActiveRouteHolder.update { progress }
+        ActiveRouteHolder.update { if (it.route === route) progress else it }
 
         if (progress.arrived) {
             if (settings.soundMode == SoundMode.VOICE_AND_BEEP) {
@@ -536,7 +553,8 @@ class RadarService : Service() {
                     text = AppStrings.arrivedMessage(settings.appLanguage),
                     useAudioFocus = settings.audioFocusEnabled,
                     appLanguage = settings.appLanguage,
-                    voiceLanguage = settings.voiceLanguage
+                    voiceLanguage = settings.voiceLanguage,
+                    muteDuringCall = settings.muteDuringCall
                 )
             }
             lastNavStepSpoken = -1
@@ -561,6 +579,7 @@ class RadarService : Service() {
                 )
                 isRerouting = false
                 res.onSuccess { newRoute ->
+                    if (ActiveRouteHolder.state.value.route !== route) return@onSuccess
                     lastNavStepSpoken = -1
                     lastNavPromptTier = 0
                     ActiveRouteHolder.update {
@@ -600,7 +619,8 @@ class RadarService : Service() {
                 voiceLanguage = settings.voiceLanguage,
                 maneuverType = step.maneuverType,
                 modifier = step.modifier,
-                distanceBucketMeters = if (tier == 1) 200 else 0
+                distanceBucketMeters = if (tier == 1) 200 else 0,
+                muteDuringCall = settings.muteDuringCall
             )
         }
     }
@@ -608,12 +628,16 @@ class RadarService : Service() {
     private fun quickAddCurrentLocation(camType: CameraType = CameraType.SPEED) {
         val state = RadarStateHolder.state.value
         val lang = settings.appLanguage
+        if (!state.hasGpsFix) {
+            mainHandler.post { Toast.makeText(this, AppStrings.toastNoGps(lang), Toast.LENGTH_SHORT).show() }
+            return
+        }
         val bearing = if (state.bearing >= 0f) state.bearing.toDouble() else -1.0
         val label = "${state.detectedRegion} • ${AppStrings.cameraLabel(camType, lang)}"
         repository.addCamera(
             lat = state.latitude,
             lon = state.longitude,
-            speedLimit = 60,
+            speedLimit = currentRoadSpeedLimit ?: 60,
             bearing = bearing,
             type = camType,
             name = label
@@ -728,6 +752,9 @@ class RadarService : Service() {
         }
         currentSessionId = -1L
         currentRoadSpeedLimit = null
+        lastRoadLimitCheckMs = 0L
+        lastGoodFixMs = 0L
+        settings.btStartedDevice = ""
         lastLocation = null
         lastOdometerLoc = null
         lastStableSpeedKmh = 0

@@ -99,6 +99,10 @@ class RadarSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_START_BT, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_START_BT, value).apply()
 
+    var btStartedDevice: String
+        get() = prefs.getString("bt_started_device", "").orEmpty()
+        set(value) = prefs.edit().putString("bt_started_device", value).apply()
+
     var overlayPosX: Int
         get() = prefs.getInt(KEY_OVERLAY_X, 24)
         set(value) = prefs.edit().putInt(KEY_OVERLAY_X, value).apply()

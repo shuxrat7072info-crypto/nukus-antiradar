@@ -450,10 +450,10 @@ object AppStrings {
     }
 
     fun autoStartSetting(l: AppLanguage, on: Boolean) = when (l) {
-        AppLanguage.UZ -> if (on) "Avto-start: ON" else "Avto-start: OFF"
-        AppLanguage.KAA -> if (on) "Avto-start: ON" else "Avto-start: OFF"
-        AppLanguage.RU -> if (on) "Авто-старт: ВКЛ" else "Авто-старт: ВЫКЛ"
-        AppLanguage.EN -> if (on) "Auto-start: ON" else "Auto-start: OFF"
+        AppLanguage.UZ -> if (on) "Telefon yonganda start: ON" else "Telefon yonganda start: OFF"
+        AppLanguage.KAA -> if (on) "Telefon yonganda start: ON" else "Telefon yonganda start: OFF"
+        AppLanguage.RU -> if (on) "Старт при включении: ВКЛ" else "Старт при включении: ВЫКЛ"
+        AppLanguage.EN -> if (on) "Start on boot: ON" else "Start on boot: OFF"
     }
 
     fun autoStopSetting(l: AppLanguage, on: Boolean) = when (l) {
@@ -815,6 +815,13 @@ object AppStrings {
         AppLanguage.KAA -> "Toqtatıw"
         AppLanguage.RU -> "Стоп"
         AppLanguage.EN -> "Stop"
+    }
+
+    fun toastNoGps(l: AppLanguage) = when (l) {
+        AppLanguage.UZ -> "GPS hali topilmadi. Biroz kuting."
+        AppLanguage.KAA -> "GPS ele tabılmadı. Azıraq kútiń."
+        AppLanguage.RU -> "GPS ещё не найден. Подождите немного."
+        AppLanguage.EN -> "No GPS fix yet. Please wait."
     }
 
     fun toastCameraAdded(l: AppLanguage) = when (l) {

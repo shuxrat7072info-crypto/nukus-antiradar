@@ -83,7 +83,7 @@ object GeminiAdvisor {
                 var lastErr: Throwable? = null
                 for (cleanModel in candidatesToTry) {
                     val endpoint =
-                        "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey"
+                        "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
                     val body = JSONObject().apply {
                         put(
                             "contents",
@@ -101,6 +101,7 @@ object GeminiAdvisor {
                         readTimeout = 25000
                         doOutput = true
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("x-goog-api-key", apiKey)
                     }
                     conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                     val code = conn.responseCode

@@ -11,8 +11,12 @@ android {
         applicationId = "uz.nukus.antiradar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.8.4"
+        versionCode = 26
+        versionName = "1.8.5"
+        ndk {
+            // Real phones only; x86 libraries were almost half of the APK
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     // Permanent release key: supplied through environment variables (see tools/make-signing-key.ps1)
