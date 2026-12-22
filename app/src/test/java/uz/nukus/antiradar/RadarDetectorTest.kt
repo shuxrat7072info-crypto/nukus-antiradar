@@ -213,6 +213,14 @@ class RadarDetectorTest {
     }
 
     @Test
+    fun distanceToSegmentIgnoresVertexSpacing() {
+        // Middle of a ~1.1 km straight segment: on the road, though both ends are >500 m away
+        assertEquals(0.0, GeoUtils.distanceToSegmentMeters(42.465, 59.6, 42.46, 59.6, 42.47, 59.6), 1.0)
+        // Past the end of the segment the distance is measured to the end point
+        assertEquals(111.2, GeoUtils.distanceToSegmentMeters(42.471, 59.6, 42.46, 59.6, 42.47, 59.6), 1.0)
+    }
+
+    @Test
     fun roadSpeedFallbackMatchesUzbekistanLimits() {
         assertEquals(60, RouteEngine.inferHighwayFallbackLimit("primary"))
         assertEquals(60, RouteEngine.inferHighwayFallbackLimit("secondary"))

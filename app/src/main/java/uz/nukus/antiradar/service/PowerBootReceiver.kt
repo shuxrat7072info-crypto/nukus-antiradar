@@ -33,18 +33,9 @@ class PowerBootReceiver : BroadcastReceiver() {
             return
         }
 
-        if (action == Intent.ACTION_POWER_DISCONNECTED) {
-            if (settings.autoStopOnPower && RadarStateHolder.state.value.isRunning) {
-                val stopIntent = Intent(context, RadarService::class.java).apply {
-                    this.action = RadarService.ACTION_STOP
-                }
-                runCatching { context.startService(stopIntent) }
-            }
-            return
-        }
-
-        if (action != Intent.ACTION_POWER_CONNECTED && action != Intent.ACTION_BOOT_COMPLETED) return
-        if (action == Intent.ACTION_BOOT_COMPLETED && Build.VERSION.SDK_INT >= 35) return
+        // Power broadcasts are not delivered to manifest receivers; RadarService handles unplugging.
+        if (action != Intent.ACTION_BOOT_COMPLETED) return
+        if (Build.VERSION.SDK_INT >= 35) return
         if (!settings.autoStartOnPower) return
         startRadarIfPermitted(context)
     }

@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
@@ -92,6 +94,14 @@ class RadarService : Service() {
     private var lastTrackLon = 0.0
     private var lastTrackLogMs = 0L
 
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (settings.autoStopOnPower && RadarStateHolder.state.value.isRunning) {
+                stopRadar()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         locationTracker = LocationHelper.DualLocationTracker(this, 1000L, useBackgroundThread = true) { loc ->
@@ -116,6 +126,12 @@ class RadarService : Service() {
             }
         )
         createNotificationChannel()
+        ContextCompat.registerReceiver(
+            this,
+            powerReceiver,
+            IntentFilter(Intent.ACTION_POWER_DISCONNECTED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -270,6 +286,9 @@ class RadarService : Service() {
                 val minVerifiedStep = maxOf(10.0, (location.accuracy + prevOdo.accuracy) * 0.6)
                 if (stepM in minVerifiedStep..250.0 && (stepM / dtSec) <= 75.0) {
                     tripDistanceMeters += stepM
+                    lastOdometerLoc = location
+                } else if (stepM >= minVerifiedStep) {
+                    // GPS gap or jump: skip the distance, but measure from here on
                     lastOdometerLoc = location
                 }
             }
@@ -787,6 +806,7 @@ class RadarService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(powerReceiver)
         flushSessionToDb()
         serviceScope.cancel()
         locationTracker.stop()

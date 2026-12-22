@@ -554,6 +554,15 @@ object RouteEngine {
             }
         }
 
+        // Off-route check uses segments: vertices can be far apart on straight roads
+        var offRouteDist = minRouteDist
+        for (i in 0 until route.points.size - 1) {
+            val a = route.points[i]
+            val b = route.points[i + 1]
+            val d = GeoUtils.distanceToSegmentMeters(lat, lon, a.latitude, a.longitude, b.latitude, b.longitude)
+            if (d < offRouteDist) offRouteDist = d
+        }
+
         var remainingM = 0.0
         for (i in nearestPtIdx until (route.points.size - 1)) {
             val a = route.points[i]
@@ -571,7 +580,7 @@ object RouteEngine {
             distanceToManeuverMeters = distToManeuver,
             remainingDistanceMeters = remainingM.toInt(),
             remainingMinutes = remMin,
-            needsReroute = minRouteDist > 70.0,
+            needsReroute = offRouteDist > 70.0,
             arrived = false
         )
     }

@@ -3,6 +3,7 @@ package uz.nukus.antiradar
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DatePickerDialog
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -46,6 +47,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -1711,13 +1713,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnVoiceLangSetting.setOnClickListener { showVoiceLanguageDialog() }
 
         binding.btnExportCameras.setOnClickListener {
-            val json = repository.exportJsonString()
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "UZ Antiradar kameralari")
-                putExtra(Intent.EXTRA_TEXT, json)
-            }
-            startActivity(Intent.createChooser(sendIntent, "Bazani ulashish"))
+            shareCameraDatabase()
         }
 
         binding.btnUpdateOta.setOnClickListener {
@@ -1979,10 +1975,10 @@ class MainActivity : AppCompatActivity() {
                             ),
                             450
                         )
-                    } else if (settings.autoRotateMap && !manualPanPaused && nowMs - lastCameraMoveMs >= 750L) {
+                    } else if (!manualPanPaused && nowMs - lastCameraMoveMs >= 750L) {
                         lastCameraMoveMs = nowMs
                         val cur = map.cameraPosition
-                        val targetBearing = if (state.hasBearing && state.speedKmh >= 6) {
+                        val targetBearing = if (settings.autoRotateMap && state.hasBearing && state.speedKmh >= 6) {
                             state.bearing.toDouble()
                         } else {
                             cur.bearing
@@ -1992,7 +1988,7 @@ class MainActivity : AppCompatActivity() {
                                 CameraPosition.Builder(cur)
                                     .target(LatLng(state.latitude, state.longitude))
                                     .bearing(targetBearing)
-                                    .tilt(if (settings.mapTilt3d) 42.0 else 0.0)
+                                    .tilt(if (!settings.autoRotateMap) cur.tilt else if (settings.mapTilt3d) 42.0 else 0.0)
                                     .build()
                             ),
                             650
@@ -2000,6 +1996,32 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /** Shares the database as a file: it is too large to fit into an Intent extra. */
+    private fun shareCameraDatabase() {
+        lifecycleScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(cacheDir, "export").apply { mkdirs() }
+                    val file = File(dir, "uz_antiradar_cameras.json")
+                    file.writeText(repository.exportJsonString())
+                    FileProvider.getUriForFile(this@MainActivity, "$packageName.files", file)
+                }.getOrNull()
+            }
+            if (uri == null) {
+                Toast.makeText(this@MainActivity, "Eksport qilib bo'lmadi", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_SUBJECT, "UZ Antiradar kameralari")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("cameras", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Bazani ulashish"))
         }
     }
 

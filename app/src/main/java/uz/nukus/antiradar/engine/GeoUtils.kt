@@ -21,6 +21,24 @@ object GeoUtils {
         return EARTH_RADIUS_M * c
     }
 
+    /** Distance from point P to the segment A-B (flat-earth approximation, fine for short road segments). */
+    fun distanceToSegmentMeters(
+        lat: Double, lon: Double,
+        aLat: Double, aLon: Double,
+        bLat: Double, bLon: Double
+    ): Double {
+        val cosLat = cos(Math.toRadians(lat))
+        val ax = Math.toRadians(aLon - lon) * cosLat
+        val ay = Math.toRadians(aLat - lat)
+        val dx = Math.toRadians(bLon - aLon) * cosLat
+        val dy = Math.toRadians(bLat - aLat)
+        val lenSq = dx * dx + dy * dy
+        val t = if (lenSq > 0.0) (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+        val x = ax + t * dx
+        val y = ay + t * dy
+        return EARTH_RADIUS_M * sqrt(x * x + y * y)
+    }
+
     fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val rLat1 = Math.toRadians(lat1)
         val rLat2 = Math.toRadians(lat2)
