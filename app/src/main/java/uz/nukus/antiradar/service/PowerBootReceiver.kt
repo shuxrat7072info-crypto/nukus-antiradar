@@ -50,7 +50,7 @@ class PowerBootReceiver : BroadcastReceiver() {
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasFine) return
         // Starting a location service from background needs "Allow all the time"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             != PackageManager.PERMISSION_GRANTED
         ) {

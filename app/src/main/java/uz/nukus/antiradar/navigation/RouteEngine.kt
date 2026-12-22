@@ -469,10 +469,14 @@ object RouteEngine {
             val elems = json?.optJSONArray("elements") ?: return@runCatching null
             var explicitLimit: Int? = null
             var classFallback: Int? = null
-            val ways = (0 until elems.length())
+            val allWays = (0 until elems.length())
                 .mapNotNull { elems.getJSONObject(it).optJSONObject("tags") }
-                .sortedBy { if (it.optString("highway") in listOf("service", "living_street")) 1 else 0 }
-            for (tags in ways) {
+            // Yard and service roads count only when there is no real road nearby
+            val mainWays = allWays.filter {
+                it.optString("highway") != "living_street" && inferHighwayFallbackLimit(it.optString("highway")) != null &&
+                    it.optString("highway") != "service"
+            }
+            for (tags in mainWays.ifEmpty { allWays }) {
                 val maxStr = tags.optString("maxspeed", "").trim()
                 val parsed = maxStr.takeWhile { it.isDigit() }.toIntOrNull()
                 if (parsed != null && parsed in 10..130) {

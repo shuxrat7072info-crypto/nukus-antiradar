@@ -32,7 +32,9 @@ class CameraRepository private constructor(private val context: Context) {
 
     init {
         ioScope.launch {
-            loadCameras()
+            synchronized(this@CameraRepository) {
+                if (_cameras.value.isEmpty()) loadCameras()
+            }
         }
     }
 
