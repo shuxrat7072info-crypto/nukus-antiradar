@@ -121,7 +121,8 @@ class RadarDetector {
                     BeamDirection.FRONT -> {
                         if (dist > 15.0 && approachAngleDiff > 95.0) continue
                         if (dist > 60.0 && approachAngleDiff > 65.0) continue
-                        if (camera.travelBearing >= 0.0 && dist > 22.0) {
+                        // At any distance: the opposite camera is often just a few metres to the side
+                        if (camera.travelBearing >= 0.0) {
                             val camAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), camera.travelBearing)
                             if (camAngleDiff > 80.0) continue
                         }

@@ -11,8 +11,8 @@ android {
         applicationId = "uz.nukus.antiradar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.8.7"
+        versionCode = 29
+        versionName = "1.8.8"
         ndk {
             // Real phones only; x86 libraries were almost half of the APK
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

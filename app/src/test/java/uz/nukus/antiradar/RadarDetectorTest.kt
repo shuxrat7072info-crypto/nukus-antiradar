@@ -265,6 +265,21 @@ class RadarDetectorTest {
     }
 
     @Test
+    fun oppositeCameraStaysSilentWhileDrivingPastIt() {
+        val detector = RadarDetector()
+        // About 8 m to the side of the car's path, controls southbound traffic
+        val opposite = RadarCamera("opp", 42.4635, 59.6167, bearing = 180.0, source = "ucam")
+        val own = opposite.copy(id = "own", bearing = 0.0)
+        fun at(cam: RadarCamera, meters: Int) = detector.evaluate(
+            lat = 42.4635 - meters / 111195.0, lon = 59.6166, speedKmh = 50, carBearing = 0f, hasBearing = true,
+            cameras = listOf(cam), baseAlertDistanceMeters = 300, highwayModeAuto = true, toleranceKmh = 5
+        )
+        for (m in 300 downTo -60 step 5) assertNull("$m m", at(opposite, m))
+        assertNotNull(at(own, 20))
+        assertNotNull(at(own, 5))
+    }
+
+    @Test
     fun osmCameraWithOppositeDirectionTagStillAlerts() {
         fun alertFor(source: String) = RadarDetector().evaluate(
             lat = 42.4619, lon = 59.6166, speedKmh = 50, carBearing = 0f, hasBearing = true,
