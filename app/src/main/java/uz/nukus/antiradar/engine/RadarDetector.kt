@@ -93,7 +93,7 @@ class RadarDetector {
             }
 
             var isRearPostPassCandidate = false
-            if (hasBearing && speedKmh >= 8) {
+            if (hasBearing && carBearing >= 0f) {
                 val bearingToCam = GeoUtils.bearingDegrees(lat, lon, camera.lat, camera.lon)
                 val approachAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), bearingToCam)
 
@@ -121,8 +121,8 @@ class RadarDetector {
                     BeamDirection.FRONT -> {
                         if (dist > 15.0 && approachAngleDiff > 95.0) continue
                         if (dist > 60.0 && approachAngleDiff > 65.0) continue
-                        if (camera.bearing >= 0.0 && dist > 22.0) {
-                            val camAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), camera.bearing)
+                        if (camera.travelBearing >= 0.0 && dist > 22.0) {
+                            val camAngleDiff = GeoUtils.angleDifference(carBearing.toDouble(), camera.travelBearing)
                             if (camAngleDiff > 80.0) continue
                         }
                     }

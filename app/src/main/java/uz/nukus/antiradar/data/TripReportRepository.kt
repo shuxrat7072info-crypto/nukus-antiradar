@@ -266,28 +266,7 @@ class TripReportRepository private constructor(context: Context) :
             d.copy(durationMinutes = mins)
         }
 
-        var eventTotal = 0
-        var eventOverspeeds = 0
-        db.rawQuery(
-            """
-            SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_overspeed = 1 THEN 1 ELSE 0 END), 0)
-            FROM radar_events
-            WHERE timestamp_ms >= ? AND timestamp_ms <= ?
-            """.trimIndent(),
-            arrayOf(fromMs.toString(), toMs.toString())
-        ).use { c ->
-            if (c.moveToFirst()) {
-                eventTotal = c.getInt(0)
-                eventOverspeeds = c.getInt(1)
-            }
-        }
-        if (tripCount > 0) {
-            totalCameras = maxOf(totalCameras, eventTotal)
-            totalOverspeeds = maxOf(totalOverspeeds, eventOverspeeds)
-        } else {
-            totalCameras = 0
-            totalOverspeeds = 0
-        }
+        // radar_events may hold two rows for one camera (seen, then overspeed), so totals come from the trips
 
         val overspeedList = ArrayList<String>()
         db.rawQuery(

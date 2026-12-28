@@ -9,11 +9,14 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uz.nukus.antiradar.engine.GeoUtils
+import uz.nukus.antiradar.model.BeamDirection
 import uz.nukus.antiradar.model.RadarCamera
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.sqrt
 
 data class LatLon(
     val latitude: Double,
@@ -452,7 +455,7 @@ object RouteEngine {
             roadLimitCache[cellKey]?.let { return@withContext it }
         }
         runCatching {
-            val q = "[out:json][timeout:6];way(around:28,$lat,$lon)[\"highway\"];out tags 4;"
+            val q = "[out:json][timeout:6];way(around:28,$lat,$lon)[\"highway\"];out tags 12;"
             val encoded = URLEncoder.encode(q, "UTF-8")
             val endpoints = listOf(
                 "https://overpass-api.de/api/interpreter?data=$encoded",
@@ -495,104 +498,130 @@ object RouteEngine {
         }.getOrNull()
     }
 
-    private fun countCamerasAlongRoute(points: List<LatLon>, cameras: List<RadarCamera>): Int {
-        if (points.isEmpty() || cameras.isEmpty()) return 0
-        val sampled = ArrayList<LatLon>()
-        var lastPt: LatLon? = null
-        for (pt in points) {
-            val prev = lastPt
-            if (prev == null || GeoUtils.distanceMeters(prev.latitude, prev.longitude, pt.latitude, pt.longitude) >= 50.0) {
-                sampled.add(pt)
-                lastPt = pt
-            }
+    /** Counts cameras within 45 m of the road itself, skipping those that watch the opposite direction. */
+    internal fun countCamerasAlongRoute(points: List<LatLon>, cameras: List<RadarCamera>): Int {
+        if (points.size < 2 || cameras.isEmpty()) return 0
+        val pad = 0.001
+        val minLat = points.minOf { it.latitude } - pad
+        val maxLat = points.maxOf { it.latitude } + pad
+        val minLon = points.minOf { it.longitude } - pad
+        val maxLon = points.maxOf { it.longitude } + pad
+        return cameras.count { cam ->
+            cam.lat in minLat..maxLat && cam.lon in minLon..maxLon && isCameraOnRoute(points, cam, pad)
         }
-        var count = 0
-        for (cam in cameras) {
-            for (pt in sampled) {
-                if (kotlin.math.abs(cam.lat - pt.latitude) > 0.001 || kotlin.math.abs(cam.lon - pt.longitude) > 0.001) {
-                    continue
-                }
-                if (GeoUtils.distanceMeters(cam.lat, cam.lon, pt.latitude, pt.longitude) <= 45.0) {
-                    count++
-                    break
-                }
-            }
-        }
-        return count
     }
 
+    private fun isCameraOnRoute(points: List<LatLon>, cam: RadarCamera, pad: Double): Boolean {
+        val travelBearing = if (cam.beamDirection == BeamDirection.FRONT) cam.travelBearing else -1.0
+        for (i in 0 until points.size - 1) {
+            val a = points[i]
+            val b = points[i + 1]
+            if (cam.lat < min(a.latitude, b.latitude) - pad || cam.lat > maxOf(a.latitude, b.latitude) + pad ||
+                cam.lon < min(a.longitude, b.longitude) - pad || cam.lon > maxOf(a.longitude, b.longitude) + pad
+            ) {
+                continue
+            }
+            val d = GeoUtils.distanceToSegmentMeters(
+                cam.lat, cam.lon, a.latitude, a.longitude, b.latitude, b.longitude
+            )
+            if (d > 45.0) continue
+            if (travelBearing < 0.0) return true
+            val roadBearing = GeoUtils.bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
+            if (GeoUtils.angleDifference(roadBearing, travelBearing) <= 80.0) return true
+        }
+        return false
+    }
+
+    /**
+     * Places the car on the route line and measures everything along the road. Straight-line distances
+     * skip turns on winding roads, where the turn after next can be the closest one.
+     */
     fun evaluateProgress(route: NavRoute, currentIdx: Int, lat: Double, lon: Double): ActiveNavState {
         val distToDest = GeoUtils.distanceMeters(lat, lon, route.destLat, route.destLon)
-        if (distToDest <= 45.0) {
+        val lastStep = (route.steps.size - 1).coerceAtLeast(0)
+        val arrivedState = ActiveNavState(route = route, currentStepIndex = lastStep, arrived = true)
+        if (distToDest <= 45.0) return arrivedState
+
+        val pts = route.points
+        val segCount = pts.size - 1
+        if (segCount < 1) {
             return ActiveNavState(
                 route = route,
-                currentStepIndex = (route.steps.size - 1).coerceAtLeast(0),
-                distanceToManeuverMeters = 0,
-                remainingDistanceMeters = 0,
-                remainingMinutes = 0,
-                needsReroute = false,
-                arrived = true
+                currentStepIndex = currentIdx.coerceIn(0, lastStep),
+                distanceToManeuverMeters = distToDest.toInt(),
+                remainingDistanceMeters = distToDest.toInt(),
+                remainingMinutes = 1
             )
         }
 
-        var stepIdx = currentIdx.coerceIn(0, (route.steps.size - 1).coerceAtLeast(0))
-        while (stepIdx < route.steps.size - 1) {
-            val curStep = route.steps[stepIdx]
-            val dCur = GeoUtils.distanceMeters(lat, lon, curStep.lat, curStep.lon)
-            val nextStep = route.steps[stepIdx + 1]
-            val dNext = GeoUtils.distanceMeters(lat, lon, nextStep.lat, nextStep.lon)
-            if (dCur <= 35.0 || dNext < dCur * 0.75) {
-                stepIdx++
-            } else {
-                break
-            }
+        val along = DoubleArray(pts.size)
+        val segDist = DoubleArray(segCount)
+        for (i in 0 until segCount) {
+            val a = pts[i]
+            val b = pts[i + 1]
+            along[i + 1] = along[i] + GeoUtils.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            segDist[i] = GeoUtils.distanceToSegmentMeters(
+                lat, lon, a.latitude, a.longitude, b.latitude, b.longitude
+            )
+        }
+        val total = along[segCount]
+
+        // Where each manoeuvre is, in metres from the start of the route
+        val stepSum = route.steps.sumOf { it.distanceMeters }
+        val scale = if (stepSum > 1.0) total / stepSum else 1.0
+        val stepAlong = DoubleArray(route.steps.size)
+        for (i in 1 until stepAlong.size) {
+            stepAlong[i] = stepAlong[i - 1] + route.steps[i - 1].distanceMeters * scale
         }
 
-        val targetStep = route.steps.getOrNull(stepIdx)
-        val distToManeuver = if (targetStep != null) {
-            GeoUtils.distanceMeters(lat, lon, targetStep.lat, targetStep.lon).toInt()
+        // Step 0 is "depart": nothing to turn at
+        var stepIdx = currentIdx.coerceIn(min(1, lastStep), lastStep)
+
+        // Look near the current manoeuvre first: a later part of the route may run right beside this road
+        val from = (stepAlong.getOrElse(stepIdx - 1) { 0.0 } - 20.0).coerceAtLeast(0.0)
+        val to = stepAlong.getOrElse(min(stepIdx + 1, lastStep)) { total }
+        val firstSeg = (0 until segCount).firstOrNull { along[it + 1] >= from } ?: (segCount - 1)
+        val lastNearSeg = (firstSeg until segCount).lastOrNull { along[it] <= to } ?: firstSeg
+        var bestDist = (firstSeg..lastNearSeg).minOf { segDist[it] }
+        var searchEnd = lastNearSeg
+        if (bestDist > 50.0) {
+            searchEnd = segCount - 1
+            bestDist = (firstSeg..searchEnd).minOf { segDist[it] }
+        }
+        var seg = (firstSeg..searchEnd).first { segDist[it] <= bestDist + 15.0 }
+        while (seg < searchEnd && segDist[seg + 1] <= segDist[seg]) seg++
+
+        val segStart = pts[seg]
+        val toStart = GeoUtils.distanceMeters(lat, lon, segStart.latitude, segStart.longitude)
+        val onSegment = sqrt((toStart * toStart - segDist[seg] * segDist[seg]).coerceAtLeast(0.0))
+        val position = along[seg] + min(onSegment, along[seg + 1] - along[seg])
+        val remainingM = (total - position).coerceAtLeast(0.0)
+
+        // The road can end before the destination itself (a yard, a building away from the street)
+        if (remainingM <= 30.0 && bestDist <= 50.0) return arrivedState
+
+        while (stepIdx < lastStep) {
+            val step = route.steps[stepIdx]
+            val reached = GeoUtils.distanceMeters(lat, lon, step.lat, step.lon) <= 35.0 &&
+                abs(stepAlong[stepIdx] - position) <= 80.0
+            if (reached || position > stepAlong[stepIdx] + 15.0) stepIdx++ else break
+        }
+
+        val distToManeuver = if (route.steps.isEmpty()) {
+            remainingM
         } else {
-            distToDest.toInt()
+            (stepAlong[stepIdx] - position).coerceAtLeast(0.0)
         }
-
-        var minRouteDist = Double.MAX_VALUE
-        var nearestPtIdx = 0
-        for (i in route.points.indices) {
-            val p = route.points[i]
-            val d = GeoUtils.distanceMeters(lat, lon, p.latitude, p.longitude)
-            if (d < minRouteDist) {
-                minRouteDist = d
-                nearestPtIdx = i
-            }
-        }
-
-        // Off-route check uses segments: vertices can be far apart on straight roads
-        var offRouteDist = minRouteDist
-        for (i in 0 until route.points.size - 1) {
-            val a = route.points[i]
-            val b = route.points[i + 1]
-            val d = GeoUtils.distanceToSegmentMeters(lat, lon, a.latitude, a.longitude, b.latitude, b.longitude)
-            if (d < offRouteDist) offRouteDist = d
-        }
-
-        var remainingM = 0.0
-        for (i in nearestPtIdx until (route.points.size - 1)) {
-            val a = route.points[i]
-            val b = route.points[i + 1]
-            remainingM += GeoUtils.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-        }
-        val remRatio = if (route.totalDistanceMeters > 1.0) {
-            min(1.0, remainingM / route.totalDistanceMeters)
-        } else 0.0
+        val remRatio = if (total > 1.0) min(1.0, remainingM / total) else 0.0
         val remMin = ((route.totalDurationSeconds * remRatio) / 60.0).toInt().coerceAtLeast(1)
 
         return ActiveNavState(
             route = route,
             currentStepIndex = stepIdx,
-            distanceToManeuverMeters = distToManeuver,
+            distanceToManeuverMeters = distToManeuver.toInt(),
             remainingDistanceMeters = remainingM.toInt(),
             remainingMinutes = remMin,
-            needsReroute = offRouteDist > 70.0,
+            needsReroute = bestDist > 70.0,
             arrived = false
         )
     }
@@ -602,14 +631,13 @@ object RouteEngine {
             connectTimeout = 12000
             readTimeout = 15000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "UZAntiradar/1.5 (Android)")
+            setRequestProperty("User-Agent", "UZAntiradar/1.8 (Android)")
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            conn.disconnect()
-            error("HTTP $code")
-        }
-        return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.also {
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
             conn.disconnect()
         }
     }

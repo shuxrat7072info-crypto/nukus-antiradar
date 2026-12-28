@@ -94,12 +94,12 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
-                    mainHandler.post { abandonAudioFocus() }
+                    mainHandler.post { if (!isPlayingAsset) abandonAudioFocus() }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    mainHandler.post { abandonAudioFocus() }
+                    mainHandler.post { if (!isPlayingAsset) abandonAudioFocus() }
                 }
             })
         }
@@ -127,6 +127,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         if (muteDuringCall && isInPhoneCall()) return
 
         mainHandler.post {
+            if (released) return@post
             vibrateForStage(alert.stage)
             if (useAudioFocus) {
                 requestDuckFocus()
@@ -183,6 +184,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         clipName: String,
         fallbackTextUz: String,
         fallbackTextRu: String,
+        fallbackTextEn: String,
         soundMode: SoundMode,
         useAudioFocus: Boolean,
         appLanguage: AppLanguage,
@@ -196,7 +198,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
             if (isPlayingAsset && activeIsRadarAlert) {
                 mainHandler.postDelayed({
                     playSafetyReminder(
-                        clipName, fallbackTextUz, fallbackTextRu, soundMode,
+                        clipName, fallbackTextUz, fallbackTextRu, fallbackTextEn, soundMode,
                         useAudioFocus, appLanguage, voiceLanguage, muteDuringCall
                     )
                 }, 6_000L)
@@ -212,7 +214,11 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
                 if (useAudioFocus) requestDuckFocus()
                 val code = resolveVoiceCode(appLanguage, voiceLanguage) ?: "uz"
                 applyTtsLocale(code)
-                val msg = if (code == "ru") fallbackTextRu else fallbackTextUz
+                val msg = when (code) {
+                    "ru" -> fallbackTextRu
+                    "en" -> fallbackTextEn
+                    else -> fallbackTextUz
+                }
                 tts?.speak(msg, TextToSpeech.QUEUE_ADD, null, "safety_${System.currentTimeMillis()}")
                 if (useAudioFocus) scheduleFocusRelease(4500L)
             }
@@ -227,12 +233,25 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
         maneuverType: String? = null,
         modifier: String? = null,
         distanceBucketMeters: Int = 0,
-        muteDuringCall: Boolean = true
+        muteDuringCall: Boolean = true,
+        retriesLeft: Int = 4
     ) {
         if (text.isBlank()) return
         if (muteDuringCall && isInPhoneCall()) return
         mainHandler.post {
-            if (isPlayingAsset && activeIsRadarAlert) return@post
+            if (released) return@post
+            if (isPlayingAsset && activeIsRadarAlert) {
+                // Say the turn right after the radar warning; its distance is out of date by then
+                if (retriesLeft > 0) {
+                    mainHandler.postDelayed({
+                        speakNavigation(
+                            text, useAudioFocus, appLanguage, voiceLanguage, maneuverType, modifier,
+                            0, muteDuringCall, retriesLeft - 1
+                        )
+                    }, 1_200L)
+                }
+                return@post
+            }
             val packLang = resolvePackLang(appLanguage, voiceLanguage)
             if (packLang != null && maneuverType != null) {
                 val navClip = resolveNavAssetClip(packLang, maneuverType, modifier.orEmpty())
@@ -323,6 +342,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
 
     private fun resolveNavAssetClip(lang: String, type: String, mod: String): String? {
         val name = when {
+            type == "arrive_soon" -> "arrive_soon.mp3"
             type == "arrive" -> "arrived.mp3"
             type == "roundabout" || type == "rotary" -> "roundabout.mp3"
             mod.contains("uturn") -> "uturn.mp3"
@@ -344,6 +364,7 @@ class AlertAudioManager(context: Context) : TextToSpeech.OnInitListener {
     ) {
         if (paths.isEmpty()) return
         stopActiveAssetPlayer()
+        runCatching { tts?.stop() } // never two voices at once
         activeIsRadarAlert = isRadarAlert
         assetQueue.clear()
         assetQueue.addAll(paths)

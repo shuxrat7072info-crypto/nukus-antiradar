@@ -148,17 +148,22 @@ class MainActivity : AppCompatActivity() {
     private var customFromMs = 0L
     private var customToMs = 0L
     private var latestReport: PeriodReportSummary? = null
-    private var latestReportPngFile: File? = null
     private var latestAiText: String? = null
     private var isDownloadingOffline = false
     private var selectedTravelMode = TravelMode.DRIVING
     private var currentAltRoutes: List<NavRoute> = emptyList()
     private var selectedAltRouteIdx = 0
     private var isDraggingDestFlag = false
+    private var destFlagMoved = false
+    private var destFlagDownX = 0f
+    private var destFlagDownY = 0f
     private var manualPanPaused = false
     private var permissionBannerDismissed = false
     private var lastSyncedCameraKey: String? = null
     private var cameraFilterJob: Job? = null
+    private var reportJob: Job? = null
+    private var previewResumed = false
+    private var lastRunning: Boolean? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -174,6 +179,17 @@ class MainActivity : AppCompatActivity() {
                 "Radar ishlashi uchun GPS (Joylashuv) ruxsati kerak",
                 Toast.LENGTH_LONG
             ).show()
+        }
+    }
+
+    // Android 8-9 only: saving to the gallery needs this permission there
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            saveReportPngToGallery()
+        } else {
+            Toast.makeText(this, "Rasmni saqlash uchun xotira ruxsati kerak", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -987,6 +1003,7 @@ class MainActivity : AppCompatActivity() {
                 if (isDraggingDestFlag) {
                     isDraggingDestFlag = false
                     v.parent?.requestDisallowInterceptTouchEvent(false)
+                    updateDestFlagOnMap(route.destLat, route.destLon)
                 }
                 return@setOnTouchListener false
             }
@@ -996,6 +1013,9 @@ class MainActivity : AppCompatActivity() {
                     val distPx = hypot(event.x - destScreen.x, event.y - destScreen.y)
                     if (distPx <= 90f) {
                         isDraggingDestFlag = true
+                        destFlagMoved = false
+                        destFlagDownX = event.x
+                        destFlagDownY = event.y
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                         true
                     } else {
@@ -1004,6 +1024,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!isDraggingDestFlag) return@setOnTouchListener false
+                    val slopPx = 12f * resources.displayMetrics.density
+                    if (!destFlagMoved &&
+                        hypot(event.x - destFlagDownX, event.y - destFlagDownY) < slopPx
+                    ) {
+                        return@setOnTouchListener true
+                    }
+                    destFlagMoved = true
                     val newLatLng = map.projection.fromScreenLocation(PointF(event.x, event.y))
                     updateDestFlagOnMap(newLatLng.latitude, newLatLng.longitude)
                     true
@@ -1012,6 +1039,11 @@ class MainActivity : AppCompatActivity() {
                     if (!isDraggingDestFlag) return@setOnTouchListener false
                     isDraggingDestFlag = false
                     v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!destFlagMoved || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        // Just a tap: keep the destination where it was
+                        updateDestFlagOnMap(route.destLat, route.destLon)
+                        return@setOnTouchListener true
+                    }
                     val finalLatLng = map.projection.fromScreenLocation(PointF(event.x, event.y))
                     val reg = GeoUtils.detectRegionName(
                         finalLatLng.latitude,
@@ -1051,7 +1083,7 @@ class MainActivity : AppCompatActivity() {
     private fun syncCameraSourceToMap() {
         val style = mapLibreMap?.style ?: return
         val cameras = repository.cameras.value
-        val key = "${cameras.size}_${cameras.firstOrNull()?.id}_${loadedStyleUrl}"
+        val key = "${System.identityHashCode(cameras)}_${cameras.size}_${loadedStyleUrl}"
         if (lastSyncedCameraKey == key) return
         lifecycleScope.launch {
             val (fc, neededIcons) = withContext(Dispatchers.Default) {
@@ -1190,25 +1222,13 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnConfigTelegram.setOnClickListener { showTelegramSetupDialog() }
         binding.btnSaveReportPng.setOnClickListener {
-            val rep = latestReport ?: buildCurrentReport().first
-            val title = periodTitle(selectedReportMode)
-            lifecycleScope.launch {
-                val file = withContext(Dispatchers.IO) {
-                    writeReportPng(rep, title)
-                }
-                latestReportPngFile = file
-                val saveRes = withContext(Dispatchers.IO) {
-                    ReportImageGenerator.savePngToGallery(this@MainActivity, file)
-                }
-                saveRes.onSuccess {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Hisobot rasmi Pictures/UZAntiradar papkasiga PNG sifatida saqlandi!",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }.onFailure { err ->
-                    Toast.makeText(this@MainActivity, "Saqlash xatosi: ${err.message}", Toast.LENGTH_LONG).show()
-                }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                saveReportPngToGallery()
             }
         }
         binding.btnSendTelegram.setOnClickListener {
@@ -1221,9 +1241,13 @@ class MainActivity : AppCompatActivity() {
             binding.btnSendTelegram.isEnabled = false
             lifecycleScope.launch {
                 val pngFile = withContext(Dispatchers.IO) {
-                    writeReportPng(report, title)
+                    runCatching { writeReportPng(report, title) }.getOrNull()
                 }
-                latestReportPngFile = pngFile
+                if (pngFile == null) {
+                    binding.btnSendTelegram.isEnabled = true
+                    Toast.makeText(this@MainActivity, "Hisobot rasmini tayyorlab bo'lmadi", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
                 val html = TelegramReporter.formatPeriodReport(
                     report = report,
                     periodTitle = title,
@@ -1300,6 +1324,28 @@ class MainActivity : AppCompatActivity() {
                 }.onFailure { err ->
                     binding.tvAiResponse.text = "AI xatosi: ${err.message}"
                 }
+            }
+        }
+    }
+
+    private fun saveReportPngToGallery() {
+        val rep = latestReport ?: buildCurrentReport().first
+        val title = periodTitle(selectedReportMode)
+        lifecycleScope.launch {
+            val saveRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = writeReportPng(rep, title)
+                    ReportImageGenerator.savePngToGallery(this@MainActivity, file).getOrThrow()
+                }
+            }
+            saveRes.onSuccess {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Hisobot rasmi Pictures/UZAntiradar papkasiga PNG sifatida saqlandi!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(this@MainActivity, "Saqlash xatosi: ${err.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1420,7 +1466,9 @@ class MainActivity : AppCompatActivity() {
             btn.setTextColor(if (active) Color.WHITE else inactiveTextColor)
         }
 
-        lifecycleScope.launch {
+        // Only the last chosen period may fill the screen
+        reportJob?.cancel()
+        reportJob = lifecycleScope.launch {
             val (rep, label) = withContext(Dispatchers.IO) { buildCurrentReport() }
             latestReport = rep
             binding.tvReportDateRange.text = label
@@ -1456,9 +1504,8 @@ class MainActivity : AppCompatActivity() {
             }
             val title = periodTitle(selectedReportMode)
             val pngFile = withContext(Dispatchers.IO) {
-                writeReportPng(rep, title)
-            }
-            latestReportPngFile = pngFile
+                runCatching { writeReportPng(rep, title) }.getOrNull()
+            } ?: return@launch
             val chartBmp = withContext(Dispatchers.Default) {
                 BitmapFactory.decodeFile(pngFile.absolutePath)
             }
@@ -1569,6 +1616,8 @@ class MainActivity : AppCompatActivity() {
         cameraAdapter = CameraAdapter(
             onCameraClick = { camera ->
                 binding.bottomNav.selectedItemId = R.id.nav_map
+                manualPanPaused = true
+                lastMapCenterInitialized = true
                 mapLibreMap?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder()
@@ -1581,14 +1630,7 @@ class MainActivity : AppCompatActivity() {
                 )
             },
             onDeleteClick = { camera ->
-                AlertDialog.Builder(this)
-                    .setTitle("Kamerani o'chirish")
-                    .setMessage("${camera.name} (${camera.speedLimit} km/h) o'chirilsinmi?")
-                    .setPositiveButton("Ha") { _, _ ->
-                        repository.deleteCamera(camera.id)
-                    }
-                    .setNegativeButton("Bekor qilish", null)
-                    .show()
+                confirmDeleteCamera(camera)
             }
         )
         binding.rvCameras.layoutManager = LinearLayoutManager(this)
@@ -1634,6 +1676,7 @@ class MainActivity : AppCompatActivity() {
                 else -> 200
             }
             updateSettingsButtons()
+            updateRadarProfileButtons()
         }
 
         binding.btnToleranceSetting.setOnClickListener {
@@ -1670,6 +1713,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnQuietCitySetting.setOnClickListener {
             settings.quietCityMode = !settings.quietCityMode
             updateSettingsButtons()
+            updateRadarProfileButtons()
         }
 
         binding.btnMuteCallSetting.setOnClickListener {
@@ -1765,6 +1809,12 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     RadarStateHolder.state.collect { state ->
+                        if (lastRunning != state.isRunning) {
+                            lastRunning = state.isRunning
+                            // The service has its own GPS updates; without it the map needs ours again
+                            if (state.isRunning) stopPreviewLocationUpdates()
+                            else if (previewResumed) startPreviewLocationUpdates()
+                        }
                         renderRadarUi(state)
                     }
                 }
@@ -2229,6 +2279,16 @@ class MainActivity : AppCompatActivity() {
         mapLibreMap?.style?.let { applyMapLanguageAndHouseNumbers(it) }
     }
 
+    private fun confirmDeleteCamera(cam: RadarCamera) {
+        val lang = settings.appLanguage
+        AlertDialog.Builder(this)
+            .setTitle("${AppStrings.deleteBtnLabel(lang)}?")
+            .setMessage("${cam.name} (${cam.speedLimit} km/h)")
+            .setPositiveButton(AppStrings.dialogYes(lang)) { _, _ -> repository.deleteCamera(cam.id) }
+            .setNegativeButton(AppStrings.dialogCancel(lang), null)
+            .show()
+    }
+
     private fun showCameraDetailsDialog(cam: RadarCamera) {
         val lang = settings.appLanguage
         val label = AppStrings.cameraLabel(cam.type, lang)
@@ -2242,9 +2302,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(AppStrings.navigateBtnLabel(lang)) { _, _ ->
                 startNavigationTo(PlaceResult(cam.name, label, cam.lat, cam.lon))
             }
-            .setNeutralButton(AppStrings.deleteBtnLabel(lang)) { _, _ ->
-                repository.deleteCamera(cam.id)
-            }
+            .setNeutralButton(AppStrings.deleteBtnLabel(lang)) { _, _ -> confirmDeleteCamera(cam) }
             .setNegativeButton(AppStrings.dialogClose(lang), null)
             .show()
     }
@@ -2635,9 +2693,9 @@ class MainActivity : AppCompatActivity() {
         selectedAltRouteIdx = idx
         lastRenderedRouteRef = null
         val state = RadarStateHolder.state.value
-        val target = mapLibreMap?.cameraPosition?.target
-        val fromLat = if (state.hasGpsFix) state.latitude else (target?.latitude ?: NUKUS_LAT)
-        val fromLon = if (state.hasGpsFix) state.longitude else (target?.longitude ?: NUKUS_LON)
+        // Without a fix start from the last known position (the cursor), not from where the map was dragged
+        val fromLat = if (state.hasGpsFix) state.latitude else lastUserLat
+        val fromLon = if (state.hasGpsFix) state.longitude else lastUserLon
         val progress = RouteEngine.evaluateProgress(route, 0, fromLat, fromLon)
         ActiveRouteHolder.update { progress }
     }
@@ -2917,6 +2975,8 @@ class MainActivity : AppCompatActivity() {
                 val q = s?.toString()?.trim().orEmpty()
                 if (q.isEmpty()) {
                     searchJob?.cancel()
+                    searchBtn.isEnabled = true
+                    searchBtn.text = "Qidirish"
                     reloadSavedRows()
                 } else if (q.length >= 2) {
                     val task = Runnable { runPlaceSearch(q, showEmptyToast = false) }
@@ -2967,9 +3027,9 @@ class MainActivity : AppCompatActivity() {
         selectedTravelMode = travelMode
         savedPlaces.addRecent(place)
         val state = RadarStateHolder.state.value
-        val target = mapLibreMap?.cameraPosition?.target
-        val fromLat = if (state.hasGpsFix) state.latitude else (target?.latitude ?: NUKUS_LAT)
-        val fromLon = if (state.hasGpsFix) state.longitude else (target?.longitude ?: NUKUS_LON)
+        // Without a fix start from the last known position (the cursor), not from where the map was dragged
+        val fromLat = if (state.hasGpsFix) state.latitude else lastUserLat
+        val fromLon = if (state.hasGpsFix) state.longitude else lastUserLon
 
         Toast.makeText(
             this,
@@ -2995,6 +3055,7 @@ class MainActivity : AppCompatActivity() {
                 ActiveRouteHolder.update { progress }
                 binding.bottomNav.selectedItemId = R.id.nav_map
                 if (recenterCamera) {
+                    manualPanPaused = false
                     mapLibreMap?.animateCamera(
                         CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder()
@@ -3249,9 +3310,13 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (hasLocationPermission()) {
+        val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasLocationPermission() && canNotify) {
             startRadarService()
         } else {
+            // The radar starts from the result as soon as location is granted; notifications are optional
             permissionLauncher.launch(perms.toTypedArray())
         }
     }
@@ -3295,6 +3360,8 @@ class MainActivity : AppCompatActivity() {
         if (location.hasBearing()) lastUserBearing = location.bearing
         updateUserCursorOnMap(location.latitude, location.longitude, lastUserBearing)
         if (!RadarStateHolder.state.value.isRunning) {
+            // A remembered position is fine for centring the map, but not for adding a camera "here"
+            val fresh = LocationHelper.isFresh(location, 60_000L)
             val region = GeoUtils.detectRegionName(
                 location.latitude,
                 location.longitude,
@@ -3302,7 +3369,7 @@ class MainActivity : AppCompatActivity() {
             )
             RadarStateHolder.update {
                 it.copy(
-                    hasGpsFix = true,
+                    hasGpsFix = fresh,
                     latitude = location.latitude,
                     longitude = location.longitude,
                     bearing = if (location.hasBearing()) location.bearing else it.bearing,
@@ -3323,11 +3390,13 @@ class MainActivity : AppCompatActivity() {
         binding.mapView.onResume()
         applyThemeMode()
         refreshPermissionBanner()
+        previewResumed = true
         seedInitialLocationIfPermitted()
         startPreviewLocationUpdates()
     }
 
     override fun onPause() {
+        previewResumed = false
         stopPreviewLocationUpdates()
         binding.mapView.onPause()
         super.onPause()

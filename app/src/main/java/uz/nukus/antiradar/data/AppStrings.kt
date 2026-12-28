@@ -804,10 +804,10 @@ object AppStrings {
     }
 
     fun resetDbMsg(l: AppLanguage) = when (l) {
-        AppLanguage.UZ -> "Barcha kameralar ilova ichidagi standart O'zbekiston bazasiga qaytarilsinmi?"
-        AppLanguage.KAA -> "Barlıq kameralar qosımsha ishindegi standart Ózbekstan bazasına qaytarılsın ba?"
-        AppLanguage.RU -> "Восстановить встроенную базу камер Узбекистана?"
-        AppLanguage.EN -> "Restore the built-in Uzbekistan camera database?"
+        AppLanguage.UZ -> "Barcha kameralar ilova ichidagi standart O'zbekiston bazasiga qaytarilsinmi? O'zingiz qo'shgan kameralar o'chib ketadi."
+        AppLanguage.KAA -> "Barlıq kameralar qosımsha ishindegi standart Ózbekstan bazasına qaytarılsın ba? Ózińiz qosqan kameralar óshedi."
+        AppLanguage.RU -> "Восстановить встроенную базу камер Узбекистана? Добавленные вами камеры будут удалены."
+        AppLanguage.EN -> "Restore the built-in Uzbekistan camera database? Cameras you added will be deleted."
     }
 
     fun notifStopAction(l: AppLanguage) = when (l) {

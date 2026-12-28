@@ -6,8 +6,10 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -20,9 +22,9 @@ object LocationHelper {
     fun isBetterLocation(candidate: Location, currentBest: Location?): Boolean {
         if (currentBest == null) return true
 
-        val timeDelta = candidate.time - currentBest.time
+        // Monotonic clock: not affected by the phone clock being corrected
+        val timeDelta = (candidate.elapsedRealtimeNanos - currentBest.elapsedRealtimeNanos) / 1_000_000L
         val isSignificantlyNewer = timeDelta > 20_000L
-        val isSignificantlyOlder = timeDelta < -20_000L
         val isNewer = timeDelta > 0L
 
         if (isSignificantlyNewer) {
@@ -31,7 +33,8 @@ object LocationHelper {
             }
             return true
         }
-        if (isSignificantlyOlder) return false
+        // An older fix would move the car backwards, however accurate it is
+        if (timeDelta < 0L) return false
 
         // Do not let coarse cellular/Wi-Fi network fixes overwrite a sharp GPS/Fused fix
         if (candidate.provider == LocationManager.NETWORK_PROVIDER &&
@@ -66,6 +69,12 @@ object LocationHelper {
         }
     }
 
+    fun ageMs(location: Location): Long =
+        (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+
+    /** False for a remembered position that says nothing about where the car is now. */
+    fun isFresh(location: Location, maxAgeMs: Long = 30_000L): Boolean = ageMs(location) <= maxAgeMs
+
     @SuppressLint("MissingPermission")
     fun getBestLastKnownLocation(lm: LocationManager): Location? {
         val providers = buildList {
@@ -90,6 +99,7 @@ object LocationHelper {
         context: Context,
         private val intervalMs: Long,
         private val useBackgroundThread: Boolean = false,
+        private val freshOnly: Boolean = false,
         private val onFix: (Location) -> Unit
     ) {
         private val appCtx = context.applicationContext
@@ -107,11 +117,20 @@ object LocationHelper {
             }
         }
 
-        private val lmListener = LocationListener { loc -> handleFix(loc) }
+        // Not a lambda: before Android 11 the system calls the other methods too and would crash without them
+        private val lmListener = object : LocationListener {
+            override fun onLocationChanged(location: Location) = handleFix(location)
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        }
 
         private fun handleFix(loc: Location) {
             synchronized(this) {
                 if (!started) return
+                if (freshOnly && !isFresh(loc)) return
                 if (isBetterLocation(loc, bestLoc)) {
                     bestLoc = loc
                     onFix(loc)
@@ -151,9 +170,8 @@ object LocationHelper {
             // 2. Fallback & hardware GPS backup (skip NETWORK_PROVIDER updates to prevent indoor drift spikes)
             getBestLastKnownLocation(lm)?.let { handleFix(it) }
             runCatching {
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, lmListener, targetLooper)
-                }
+                // Registered even while GPS is off, so it starts working as soon as GPS is turned on
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, lmListener, targetLooper)
             }
         }
 

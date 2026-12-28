@@ -43,6 +43,7 @@ import uz.nukus.antiradar.integration.ReportImageGenerator
 import uz.nukus.antiradar.integration.TelegramReporter
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.navigation.ActiveRouteHolder
+import uz.nukus.antiradar.navigation.NavRoute
 import uz.nukus.antiradar.navigation.RouteEngine
 import uz.nukus.antiradar.overlay.OverlayController
 import kotlin.math.roundToInt
@@ -79,16 +80,23 @@ class RadarService : Service() {
     private var currentSessionId = -1L
     private var sessionStartMs = 0L
     private var lastSessionFlushMs = 0L
-    private var lastLoggedCamId = ""
-    private var lastLoggedCamMs = 0L
-    private var lastOverspeedLoggedCamId = ""
-    private var lastOverspeedLoggedMs = 0L
+    private val loggedCamSeenMs = HashMap<String, Long>()
+    private val loggedOverspeedSeenMs = HashMap<String, Long>()
 
+    private var lastNavRoute: NavRoute? = null
     private var lastNavStepSpoken = -1
     private var lastNavPromptTier = 0
     private var lastRerouteMs = 0L
+    @Volatile
     private var isRerouting = false
+    @Volatile
     private var currentRoadSpeedLimit: Int? = null
+    @Volatile
+    private var isRoadLimitLoading = false
+    @Volatile
+    private var radarActive = false
+    @Volatile
+    private var lastFixHandledMs = 0L
     private var lastRoadLimitCheckMs = 0L
     private var lastRoadLimitLat = 0.0
     private var lastRoadLimitLon = 0.0
@@ -97,6 +105,23 @@ class RadarService : Service() {
     private var lastTrackLat = 0.0
     private var lastTrackLon = 0.0
     private var lastTrackLogMs = 0L
+
+    /** Without it a tunnel leaves the last speed and warning frozen on the screen. */
+    private val gpsWatchdog = object : Runnable {
+        override fun run() {
+            if (!radarActive) return
+            val silentMs = SystemClock.elapsedRealtime() - lastFixHandledMs
+            if (silentMs > GPS_LOST_MS && RadarStateHolder.state.value.hasGpsFix) {
+                RadarStateHolder.update {
+                    it.copy(hasGpsFix = false, speedKmh = 0, activeAlert = null, isHighwayRangeActive = false)
+                }
+                overlayController.update(RadarStateHolder.state.value)
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIFICATION_ID, buildNotification(AppStrings.gpsSearching(settings.appLanguage)))
+            }
+            mainHandler.postDelayed(this, 3_000L)
+        }
+    }
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -108,7 +133,7 @@ class RadarService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        locationTracker = LocationHelper.DualLocationTracker(this, 1000L, useBackgroundThread = true) { loc ->
+        locationTracker = LocationHelper.DualLocationTracker(this, 1000L, useBackgroundThread = true, freshOnly = true) { loc ->
             handleLocationUpdate(loc)
         }
         repository = CameraRepository.getInstance(this)
@@ -123,6 +148,7 @@ class RadarService : Service() {
             onToggleMute = { toggleMuteFromOverlay() },
             onPowerOff = { stopRadar() },
             onToggleVehicleProfile = { toggleVehicleProfileFromOverlay() },
+            keepScreenOn = { settings.keepScreenOn },
             initialPos = { settings.overlayPosX to settings.overlayPosY },
             onPosSaved = { x, y ->
                 settings.overlayPosX = x
@@ -139,7 +165,14 @@ class RadarService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        if (!radarActive && action in ACTIONS_FOR_RUNNING_RADAR) {
+            // A button from an old notification: do not leave an idle service behind
+            if (action == ACTION_QUICK_ADD) quickAddCurrentLocation()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (action) {
             ACTION_STOP -> {
                 stopRadar()
                 return START_NOT_STICKY
@@ -148,25 +181,15 @@ class RadarService : Service() {
                 quickAddCurrentLocation()
             }
             ACTION_RESET_TRIP -> {
-                flushSessionToDb()
-                detector.resetCooldowns()
-                lastOdometerLoc = null
-                lastStableSpeedKmh = 0
-                consecutiveSpikeCount = 0
-                tripDistanceMeters = 0.0
-                maxSpeedKmh = 0
-                speedSampleSum = 0L
-                speedSampleCount = 0
-                overspeedEventsCount = 0
-                seatbeltRemindedThisTrip = false
-                driveActiveAccumMs = 0L
-                lastMovementCheckMs = 0L
-                fatigueReminded = false
-                sessionStartMs = System.currentTimeMillis()
-                currentSessionId = reportRepo.startSession(
-                    RadarStateHolder.state.value.detectedRegion,
-                    sessionStartMs
-                )
+                synchronized(this) {
+                    flushSessionToDb()
+                    resetTripCounters()
+                    sessionStartMs = System.currentTimeMillis()
+                    currentSessionId = reportRepo.startSession(
+                        RadarStateHolder.state.value.detectedRegion,
+                        sessionStartMs
+                    )
+                }
                 RadarStateHolder.update {
                     it.copy(
                         tripDistanceMeters = 0.0,
@@ -208,6 +231,12 @@ class RadarService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                if (!radarActive) {
+                    radarActive = true
+                    lastFixHandledMs = SystemClock.elapsedRealtime()
+                    mainHandler.removeCallbacks(gpsWatchdog)
+                    mainHandler.postDelayed(gpsWatchdog, 3_000L)
+                }
                 locationTracker.start()
                 if (currentSessionId <= 0L) {
                     sessionStartMs = System.currentTimeMillis()
@@ -233,6 +262,31 @@ class RadarService : Service() {
         return START_STICKY
     }
 
+    private fun resetTripCounters() {
+        detector.resetCooldowns()
+        lastOdometerLoc = null
+        lastStableSpeedKmh = 0
+        consecutiveSpikeCount = 0
+        tripDistanceMeters = 0.0
+        maxSpeedKmh = 0
+        speedSampleSum = 0L
+        speedSampleCount = 0
+        overspeedEventsCount = 0
+        loggedCamSeenMs.clear()
+        loggedOverspeedSeenMs.clear()
+        seatbeltRemindedThisTrip = false
+        driveActiveAccumMs = 0L
+        lastMovementCheckMs = 0L
+        lastStoppedAtMs = 0L
+        fatigueReminded = false
+    }
+
+    /** True when the key was not seen for a while; seeing it again keeps it "known". */
+    private fun markSeen(seen: HashMap<String, Long>, key: String, nowMs: Long): Boolean {
+        val last = seen.put(key, nowMs)
+        return last == null || nowMs - last > SAME_CAMERA_MS
+    }
+
     @Synchronized
     private fun handleLocationUpdate(location: Location) {
         val prev = lastLocation
@@ -248,6 +302,7 @@ class RadarService : Service() {
             return
         }
         lastLocation = location
+        lastFixHandledMs = elapsedMs
         val prevOdo = lastOdometerLoc
 
         var rawSpeedMs = 0f
@@ -324,7 +379,7 @@ class RadarService : Service() {
             lon = location.longitude,
             speedKmh = speedKmh,
             carBearing = bearing,
-            hasBearing = location.hasBearing(),
+            hasBearing = bearing >= 0f,
             cameras = cameras,
             baseAlertDistanceMeters = settings.alertDistanceMeters,
             highwayModeAuto = settings.highwayModeAuto,
@@ -344,20 +399,21 @@ class RadarService : Service() {
                 reportRepo.logTrackPoint(location.latitude, location.longitude, speedKmh, nowMs)
             }
         }
+        if (speedKmh < 5) {
+            // Standing in a jam does not make the camera ahead a new one
+            for (seen in listOf(loggedCamSeenMs, loggedOverspeedSeenMs)) {
+                seen.entries.forEach { if (nowMs - it.value <= SAME_CAMERA_MS) it.setValue(nowMs) }
+            }
+        }
         if (alert != null) {
             if (speedKmh >= 5) {
-                val isNewCamPass = alert.camera.id != lastLoggedCamId || (nowMs - lastLoggedCamMs) > 45_000L
-                val isNewOverspeed = alert.isOverspeed &&
-                    (alert.camera.id != lastOverspeedLoggedCamId || (nowMs - lastOverspeedLoggedMs) > 45_000L)
+                val isNewCamPass = markSeen(loggedCamSeenMs, alert.camera.id, nowMs)
+                val isNewOverspeed = alert.isOverspeed && markSeen(loggedOverspeedSeenMs, alert.camera.id, nowMs)
 
                 if (isNewCamPass || isNewOverspeed) {
                     if (isNewOverspeed) {
                         overspeedEventsCount++
-                        lastOverspeedLoggedCamId = alert.camera.id
-                        lastOverspeedLoggedMs = nowMs
                     }
-                    lastLoggedCamId = alert.camera.id
-                    lastLoggedCamMs = nowMs
                     reportRepo.logRadarEvent(
                         camera = alert.camera,
                         driverSpeedKmh = speedKmh,
@@ -401,6 +457,7 @@ class RadarService : Service() {
                     clipName = "belt_remind",
                     fallbackTextUz = "Xavfsizlik kamarini taqishni unutmang",
                     fallbackTextRu = "Не забудьте пристегнуть ремень безопасности",
+                    fallbackTextEn = "Please fasten your seat belt",
                     soundMode = settings.soundMode,
                     useAudioFocus = settings.audioFocusEnabled,
                     appLanguage = settings.appLanguage,
@@ -421,6 +478,7 @@ class RadarService : Service() {
                         clipName = "rest",
                         fallbackTextUz = "Siz 2 soatdan beri ruldasiz. Qisqa tanaffus qiling",
                         fallbackTextRu = "Вы за рулем более 2 часов. Рекомендуется отдохнуть",
+                        fallbackTextEn = "You have been driving for 2 hours. Take a short break",
                         soundMode = settings.soundMode,
                         useAudioFocus = settings.audioFocusEnabled,
                         appLanguage = settings.appLanguage,
@@ -452,7 +510,7 @@ class RadarService : Service() {
                 hasGpsFix = true,
                 speedKmh = speedKmh,
                 bearing = bearing,
-                hasBearing = location.hasBearing(),
+                hasBearing = bearing >= 0f,
                 latitude = location.latitude,
                 longitude = location.longitude,
                 detectedRegion = regionName,
@@ -516,14 +574,19 @@ class RadarService : Service() {
         } else {
             GeoUtils.distanceMeters(lastRoadLimitLat, lastRoadLimitLon, lat, lon)
         }
-        if (lastRoadLimitCheckMs != 0L && (nowMs - lastRoadLimitCheckMs) < 20_000L && movedM < 160.0) {
-            return
-        }
+        // Free public servers: ask only after moving on, one request at a time, at most every 8 seconds
+        if (isRoadLimitLoading || movedM < 160.0 || (nowMs - lastRoadLimitCheckMs) < 8_000L) return
+        isRoadLimitLoading = true
         lastRoadLimitCheckMs = nowMs
         lastRoadLimitLat = lat
         lastRoadLimitLon = lon
         serviceScope.launch {
-            val lim = RouteEngine.fetchRoadSpeedLimit(lat, lon)
+            val lim = try {
+                RouteEngine.fetchRoadSpeedLimit(lat, lon)
+            } finally {
+                isRoadLimitLoading = false
+            }
+            if (!radarActive) return@launch
             if (lim != null) {
                 roadLimitFoundLat = lat
                 roadLimitFoundLon = lon
@@ -543,6 +606,12 @@ class RadarService : Service() {
     private fun evaluateActiveRoute(lat: Double, lon: Double) {
         val currentNav = ActiveRouteHolder.state.value
         val route = currentNav.route ?: return
+        if (route !== lastNavRoute) {
+            // Another route: its step numbers have nothing to do with the prompts already spoken
+            lastNavRoute = route
+            lastNavStepSpoken = -1
+            lastNavPromptTier = 0
+        }
 
         val progress = RouteEngine.evaluateProgress(route, currentNav.currentStepIndex, lat, lon)
         ActiveRouteHolder.update { if (it.route === route) progress else it }
@@ -554,6 +623,7 @@ class RadarService : Service() {
                     useAudioFocus = settings.audioFocusEnabled,
                     appLanguage = settings.appLanguage,
                     voiceLanguage = settings.voiceLanguage,
+                    maneuverType = "arrive",
                     muteDuringCall = settings.muteDuringCall
                 )
             }
@@ -568,16 +638,19 @@ class RadarService : Service() {
             isRerouting = true
             lastRerouteMs = now
             serviceScope.launch {
-                val res = RouteEngine.fetchRoute(
-                    fromLat = lat,
-                    fromLon = lon,
-                    toLat = route.destLat,
-                    toLon = route.destLon,
-                    destName = route.destinationName,
-                    cameras = repository.cameras.value,
-                    travelMode = route.travelMode
-                )
-                isRerouting = false
+                val res = try {
+                    RouteEngine.fetchRoute(
+                        fromLat = lat,
+                        fromLon = lon,
+                        toLat = route.destLat,
+                        toLon = route.destLon,
+                        destName = route.destinationName,
+                        cameras = repository.cameras.value,
+                        travelMode = route.travelMode
+                    )
+                } finally {
+                    isRerouting = false
+                }
                 res.onSuccess { newRoute ->
                     if (ActiveRouteHolder.state.value.route !== route) return@onSuccess
                     lastNavStepSpoken = -1
@@ -593,8 +666,10 @@ class RadarService : Service() {
         if (settings.soundMode != SoundMode.VOICE_AND_BEEP) return
         val step = route.steps.getOrNull(progress.currentStepIndex) ?: return
         val dist = progress.distanceToManeuverMeters
+        val isArrival = step.maneuverType == "arrive"
         val tier = when {
-            dist <= 75 -> 2
+            // "You have arrived" is said on arrival itself, not 75 m before it
+            dist <= 75 && !isArrival -> 2
             dist <= 260 -> 1
             else -> 0
         }
@@ -617,9 +692,13 @@ class RadarService : Service() {
                 useAudioFocus = settings.audioFocusEnabled,
                 appLanguage = settings.appLanguage,
                 voiceLanguage = settings.voiceLanguage,
-                maneuverType = step.maneuverType,
+                maneuverType = if (isArrival) "arrive_soon" else step.maneuverType,
                 modifier = step.modifier,
-                distanceBucketMeters = if (tier == 1) 200 else 0,
+                distanceBucketMeters = if (tier == 1 && !isArrival) {
+                    (((dist + 25) / 50) * 50).coerceIn(50, 250)
+                } else {
+                    0
+                },
                 muteDuringCall = settings.muteDuringCall
             )
         }
@@ -688,6 +767,11 @@ class RadarService : Service() {
     }
 
     private fun stopRadar() {
+        // First: waits for a fix being processed, and none can switch the state back on after this
+        radarActive = false
+        mainHandler.removeCallbacks(gpsWatchdog)
+        locationTracker.stop()
+
         val avgSpeed = if (speedSampleCount > 0) (speedSampleSum / speedSampleCount).toInt() else 0
         val region = RadarStateHolder.state.value.detectedRegion
         flushSessionToDb(region, avgSpeed)
@@ -756,20 +840,18 @@ class RadarService : Service() {
         lastGoodFixMs = 0L
         settings.btStartedDevice = ""
         lastLocation = null
-        lastOdometerLoc = null
-        lastStableSpeedKmh = 0
-        consecutiveSpikeCount = 0
+        resetTripCounters()
         lastTrackLogMs = 0L
         lastTrackLat = 0.0
         lastTrackLon = 0.0
 
-        locationTracker.stop()
         overlayController.hide()
-        detector.resetCooldowns()
         RadarStateHolder.update {
             it.copy(
                 isRunning = false,
+                speedKmh = 0,
                 activeAlert = null,
+                isHighwayRangeActive = false,
                 isOverlayActive = false,
                 roadSpeedLimit = null
             )
@@ -834,12 +916,16 @@ class RadarService : Service() {
 
     override fun onDestroy() {
         unregisterReceiver(powerReceiver)
+        radarActive = false
+        mainHandler.removeCallbacks(gpsWatchdog)
+        locationTracker.stop()
         flushSessionToDb()
         serviceScope.cancel()
-        locationTracker.stop()
         overlayController.hide()
         audioManager.release()
-        RadarStateHolder.update { it.copy(isRunning = false, activeAlert = null, isOverlayActive = false) }
+        RadarStateHolder.update {
+            it.copy(isRunning = false, speedKmh = 0, activeAlert = null, isOverlayActive = false)
+        }
         super.onDestroy()
     }
 
@@ -855,5 +941,16 @@ class RadarService : Service() {
         const val ACTION_HIDE_OVERLAY = "uz.nukus.antiradar.HIDE_OVERLAY"
         const val ACTION_RESET_TRIP = "uz.nukus.antiradar.RESET_TRIP"
         const val ACTION_FLUSH_REPORT = "uz.nukus.antiradar.FLUSH_REPORT"
+
+        private const val GPS_LOST_MS = 12_000L
+        private const val SAME_CAMERA_MS = 45_000L
+        private val ACTIONS_FOR_RUNNING_RADAR = setOf(
+            ACTION_STOP,
+            ACTION_QUICK_ADD,
+            ACTION_SHOW_OVERLAY,
+            ACTION_HIDE_OVERLAY,
+            ACTION_RESET_TRIP,
+            ACTION_FLUSH_REPORT
+        )
     }
 }

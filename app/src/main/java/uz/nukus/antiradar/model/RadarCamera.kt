@@ -62,6 +62,13 @@ data class RadarCamera(
     val beamDirection: BeamDirection = BeamDirection.FRONT,
     val pairId: String = ""
 ) {
+    /**
+     * Travel direction the camera controls, or -1 when unknown. OSM "direction" tags may mean the way
+     * the camera looks instead, so those cameras warn in both directions rather than stay silent.
+     */
+    val travelBearing: Double
+        get() = if (source == "osm") -1.0 else bearing
+
     fun effectiveSpeedLimit(truckMode: Boolean): Int {
         if (!truckMode) return speedLimit
         return if (speedLimit > 70) 70 else speedLimit

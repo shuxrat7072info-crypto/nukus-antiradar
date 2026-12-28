@@ -12,6 +12,9 @@ import uz.nukus.antiradar.engine.RadarDetector
 import uz.nukus.antiradar.model.BeamDirection
 import uz.nukus.antiradar.model.CameraType
 import uz.nukus.antiradar.model.RadarCamera
+import uz.nukus.antiradar.navigation.LatLon
+import uz.nukus.antiradar.navigation.NavRoute
+import uz.nukus.antiradar.navigation.NavStep
 import uz.nukus.antiradar.navigation.RouteEngine
 
 class RadarDetectorTest {
@@ -249,6 +252,79 @@ class RadarDetectorTest {
         assertEquals(0.0, GeoUtils.distanceToSegmentMeters(42.465, 59.6, 42.46, 59.6, 42.47, 59.6), 1.0)
         // Past the end of the segment the distance is measured to the end point
         assertEquals(111.2, GeoUtils.distanceToSegmentMeters(42.471, 59.6, 42.46, 59.6, 42.47, 59.6), 1.0)
+    }
+
+    @Test
+    fun creepingPastCameraDoesNotAlertForCameraBehind() {
+        val behind = RadarCamera("b", 42.4610, 59.6166, speedLimit = 60, bearing = -1.0)
+        val alert = RadarDetector().evaluate(
+            lat = 42.4619, lon = 59.6166, speedKmh = 6, carBearing = 0f, hasBearing = true,
+            cameras = listOf(behind), baseAlertDistanceMeters = 300, highwayModeAuto = true, toleranceKmh = 5
+        )
+        assertNull(alert)
+    }
+
+    @Test
+    fun osmCameraWithOppositeDirectionTagStillAlerts() {
+        fun alertFor(source: String) = RadarDetector().evaluate(
+            lat = 42.4619, lon = 59.6166, speedKmh = 50, carBearing = 0f, hasBearing = true,
+            cameras = listOf(RadarCamera("o", 42.4635, 59.6166, bearing = 180.0, source = source)),
+            baseAlertDistanceMeters = 300, highwayModeAuto = true, toleranceKmh = 5
+        )
+        assertNotNull(alertFor("osm"))
+        assertNull(alertFor("doppler_2026"))
+    }
+
+    /** North 1112 m, east 123 m, back south 1112 m: a narrow U where the end is beside the start. */
+    private fun uShapedRoute(destLat: Double = 42.46, destLon: Double = 59.6015) = NavRoute(
+        destinationName = "Test",
+        destLat = destLat,
+        destLon = destLon,
+        points = listOf(LatLon(42.46, 59.6), LatLon(42.47, 59.6), LatLon(42.47, 59.6015), LatLon(42.46, 59.6015)),
+        steps = listOf(
+            NavStep("depart", "", "", 42.46, 59.6, 1112.0),
+            NavStep("turn", "right", "", 42.47, 59.6, 123.0),
+            NavStep("turn", "right", "", 42.47, 59.6015, 1112.0),
+            NavStep("arrive", "", "", 42.46, 59.6015, 0.0)
+        ),
+        totalDistanceMeters = 2347.0,
+        totalDurationSeconds = 240.0,
+        camerasOnRouteCount = 0
+    )
+
+    @Test
+    fun navigationDoesNotSkipTurnsWhenLaterRoadIsCloser() {
+        val route = uShapedRoute()
+        val start = RouteEngine.evaluateProgress(route, 0, 42.462, 59.6)
+        assertEquals(1, start.currentStepIndex)
+        assertEquals(890.0, start.distanceToManeuverMeters.toDouble(), 10.0)
+        assertEquals(2125.0, start.remainingDistanceMeters.toDouble(), 15.0)
+        assertFalse(start.needsReroute)
+
+        val back = RouteEngine.evaluateProgress(route, 2, 42.465, 59.6015)
+        assertEquals(3, back.currentStepIndex)
+        assertEquals(556.0, back.remainingDistanceMeters.toDouble(), 10.0)
+
+        assertTrue(RouteEngine.evaluateProgress(route, 1, 42.465, 59.59).needsReroute)
+    }
+
+    @Test
+    fun navigationArrivesWhenRoadEndsBeforeDestination() {
+        // The building is about 120 m away from the end of the road
+        val route = uShapedRoute(destLat = 42.46, destLon = 59.603)
+        assertFalse(RouteEngine.evaluateProgress(route, 3, 42.463, 59.6015).arrived)
+        assertTrue(RouteEngine.evaluateProgress(route, 3, 42.4601, 59.6015).arrived)
+    }
+
+    @Test
+    fun routeCameraCountSeesLongSegmentsAndDirection() {
+        val road = listOf(LatLon(42.46, 59.6), LatLon(42.47, 59.6))
+        fun cam(bearing: Double, lon: Double = 59.6) =
+            RadarCamera("c$bearing$lon", 42.465, lon, bearing = bearing, source = "ucam")
+        assertEquals(1, RouteEngine.countCamerasAlongRoute(road, listOf(cam(0.0))))
+        assertEquals(1, RouteEngine.countCamerasAlongRoute(road, listOf(cam(-1.0))))
+        assertEquals(0, RouteEngine.countCamerasAlongRoute(road, listOf(cam(180.0))))
+        assertEquals(0, RouteEngine.countCamerasAlongRoute(road, listOf(cam(0.0, lon = 59.602))))
     }
 
     @Test

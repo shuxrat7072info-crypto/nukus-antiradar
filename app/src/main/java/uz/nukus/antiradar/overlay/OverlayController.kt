@@ -28,6 +28,7 @@ class OverlayController(
     private val onToggleMute: () -> Unit,
     private val onPowerOff: () -> Unit,
     private val onToggleVehicleProfile: () -> Unit,
+    private val keepScreenOn: () -> Boolean = { true },
     private val initialPos: () -> Pair<Int, Int> = { 24 to 180 },
     private val onPosSaved: (Int, Int) -> Unit = { _, _ -> }
 ) {
@@ -65,7 +66,8 @@ class OverlayController(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                (if (keepScreenOn()) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -148,8 +150,10 @@ class OverlayController(
                     val dy = (event.rawY - initialTouchY).toInt()
                     if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) {
                         moved = true
-                        val maxX = (dm.widthPixels - view.width).coerceAtLeast(100)
-                        val maxY = (dm.heightPixels - view.height).coerceAtLeast(100)
+                        // Read again: the screen may have been rotated since the window was opened
+                        val screen = context.resources.displayMetrics
+                        val maxX = (screen.widthPixels - view.width).coerceAtLeast(100)
+                        val maxY = (screen.heightPixels - view.height).coerceAtLeast(100)
                         params.x = (initialX + dx).coerceIn(0, maxX)
                         params.y = (initialY + dy).coerceIn(0, maxY)
                         runCatching { windowManager.updateViewLayout(view, params) }
