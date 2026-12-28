@@ -360,7 +360,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnProfileCity.setOnClickListener {
-            settings.alertDistanceMeters = 550
+            settings.alertDistanceMeters = RadarSettings.CITY_ALERT_DISTANCE_M
             settings.highwayModeAuto = true
             settings.quietCityMode = false
             updateRadarProfileButtons()
@@ -1626,9 +1626,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnDistanceSetting.setOnClickListener {
             settings.alertDistanceMeters = when (settings.alertDistanceMeters) {
+                200 -> 250
+                250 -> 300
+                300 -> 400
                 400 -> 550
                 550 -> 800
-                else -> 400
+                else -> 200
             }
             updateSettingsButtons()
         }

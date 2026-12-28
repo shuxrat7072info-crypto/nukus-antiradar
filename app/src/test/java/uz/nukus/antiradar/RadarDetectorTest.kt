@@ -213,6 +213,21 @@ class RadarDetectorTest {
     }
 
     @Test
+    fun shortCityRangeAlertsAt300mAndAgainAt150m() {
+        val detector = RadarDetector()
+        val cam = RadarCamera("c1", 42.4700, 59.6166, 60, -1.0, CameraType.SPEED, "Test", "user")
+        fun at(meters: Double, t: Long) = detector.evaluate(
+            lat = 42.4700 - meters / 111195.0, lon = 59.6166, speedKmh = 50, carBearing = 0f,
+            hasBearing = true, cameras = listOf(cam), baseAlertDistanceMeters = 300,
+            highwayModeAuto = true, toleranceKmh = 5, nowMs = t
+        )
+        assertEquals(null, at(350.0, 100_000L))
+        assertEquals(true, at(290.0, 104_000L)!!.shouldTriggerSound)
+        assertEquals(false, at(200.0, 110_000L)!!.shouldTriggerSound)
+        assertEquals(true, at(140.0, 115_000L)!!.shouldTriggerSound)
+    }
+
+    @Test
     fun slowingDownDoesNotRepeatTheSameCameraAlert() {
         val detector = RadarDetector()
         val cam = RadarCamera("c1", 42.4700, 59.6166, 70, -1.0, CameraType.SPEED, "Test", "user")

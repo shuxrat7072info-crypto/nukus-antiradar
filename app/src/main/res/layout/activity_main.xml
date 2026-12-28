@@ -235,7 +235,7 @@
                         android:id="@+id/tvSpeedUnit"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="km/soat • Shahar (550m)"
+                        android:text="km/soat • Shahar (300m)"
                         android:textColor="@color/text_secondary"
                         android:textSize="14sp" />
 
@@ -1371,7 +1371,7 @@
                         android:ellipsize="end"
                         android:paddingHorizontal="6dp"
                         android:paddingVertical="4dp"
-                        android:text="Masofa: 550 m"
+                        android:text="Masofa: 300 m"
                         android:textColor="@color/text_primary"
                         android:textSize="11sp"
                         app:strokeColor="@color/divider_dark" />

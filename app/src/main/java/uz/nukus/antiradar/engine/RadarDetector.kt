@@ -189,7 +189,9 @@ class RadarDetector {
             speedKmh > (effectiveLimit + toleranceKmh) ||
                 (avgZoneSpeed > (effectiveLimit + toleranceKmh))
             )
-        val isNear = !bestIsRearPostPass && distInt <= NEAR_THRESHOLD_METERS
+        // With a short range the second (near) alert must not follow right after the first one
+        val nearThreshold = minOf(NEAR_THRESHOLD_METERS, effectiveRange / 2)
+        val isNear = !bestIsRearPostPass && distInt <= nearThreshold
 
         val track = tracks.getOrPut(target.id) { CameraTrack() }
         if ((nowMs - track.lastSeenMs) > CAMERA_COOLDOWN_MS) {

@@ -19,7 +19,7 @@ class RadarSettings(context: Context) {
     private val prefs = context.getSharedPreferences("nukus_antiradar_prefs", Context.MODE_PRIVATE)
 
     var alertDistanceMeters: Int
-        get() = prefs.getInt(KEY_ALERT_DISTANCE, 550)
+        get() = prefs.getInt(KEY_ALERT_DISTANCE, CITY_ALERT_DISTANCE_M)
         set(value) = prefs.edit().putInt(KEY_ALERT_DISTANCE, value).apply()
 
     var speedToleranceKmh: Int
@@ -169,6 +169,8 @@ class RadarSettings(context: Context) {
         set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value.trim()).apply()
 
     companion object {
+        const val CITY_ALERT_DISTANCE_M = 300
+
         private const val KEY_ALERT_DISTANCE = "alert_distance_m"
         private const val KEY_SPEED_TOLERANCE = "speed_tolerance_kmh"
         private const val KEY_SOUND_MODE = "sound_mode"
